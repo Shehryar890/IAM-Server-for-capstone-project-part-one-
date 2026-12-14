@@ -1,8 +1,10 @@
 package com.example.IAM_SERVER.platformAdmin.domain.exceptions;
 
-public class PlatformAdminAlreadyExistsException extends RuntimeException{
-    public  String  message;
-    public PlatformAdminAlreadyExistsException(String message){
-        super(message);
+import com.example.IAM_SERVER.GlobalErrorHandling.GlobalExceptions.ConflictException;
+
+public class PlatformAdminAlreadyExistsException extends ConflictException {
+
+    public PlatformAdminAlreadyExistsException(String message) {
+        super("PLATFORM_ADMIN_ALREADY_EXISTS", message);
     }
 }

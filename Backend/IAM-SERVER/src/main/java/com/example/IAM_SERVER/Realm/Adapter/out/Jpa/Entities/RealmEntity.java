@@ -1,5 +1,5 @@
 
-package com.example.IAM_SERVER.Realm.Adapter.Jpa.Entities;
+package com.example.IAM_SERVER.Realm.Adapter.out.Jpa.Entities;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;

@@ -1,9 +1,10 @@
-package com.example.IAM_SERVER.Realm.Adapter.Jpa.mapper;
+package com.example.IAM_SERVER.Realm.Adapter.out.Jpa.mapper;
 
 
-import com.example.IAM_SERVER.Realm.Adapter.Jpa.Entities.RealmEntity;
+import com.example.IAM_SERVER.Realm.Adapter.out.Jpa.Entities.RealmEntity;
 import com.example.IAM_SERVER.Realm.Domain.Model.Realm;
-import com.example.IAM_SERVER.Realm.Domain.ValueObjects.RealmKey;
+import com.example.IAM_SERVER.Realm.Domain.Model.RealmKey;
+
 
 public class RealmMapper {
 

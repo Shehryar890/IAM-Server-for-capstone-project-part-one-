@@ -1,4 +1,4 @@
-package com.example.IAM_SERVER.Realm.Adapter.Jpa.Utilities;
+package com.example.IAM_SERVER.Realm.Utility;
 
 import org.hibernate.exception.ConstraintViolationException;
 

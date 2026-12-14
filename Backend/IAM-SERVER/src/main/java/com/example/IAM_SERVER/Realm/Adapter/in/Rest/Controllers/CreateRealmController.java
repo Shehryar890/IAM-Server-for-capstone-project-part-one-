@@ -1,4 +1,4 @@
-package com.example.IAM_SERVER.Realm.Adapter.in.WebControllers;
+package com.example.IAM_SERVER.Realm.Adapter.in.Rest.Controllers;
 
 import com.example.IAM_SERVER.Realm.Domain.Model.Realm;
 

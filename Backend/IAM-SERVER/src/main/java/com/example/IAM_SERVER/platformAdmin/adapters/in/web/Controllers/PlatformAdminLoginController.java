@@ -129,7 +129,7 @@ public class PlatformAdminLoginController {
 
             throw new TokenGenerationException(
                     "Generated " + tokenType
-                            + " token has expired or insufficient remaining lifetime"
+                          +  " token has expired or insufficient remaining lifetime"
             );
         }
     }

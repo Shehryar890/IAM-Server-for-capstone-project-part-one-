@@ -1,11 +1,14 @@
+package com.example.IAM_SERVER.Realm.appplication.services;
 
 import com.example.IAM_SERVER.Realm.Domain.Model.Realm;
+import com.example.IAM_SERVER.Realm.Domain.Model.RealmKey;
 import com.example.IAM_SERVER.Realm.Domain.Port.Database.RealmDatabasePort;
 import com.example.IAM_SERVER.Realm.Domain.Port.in.RegisterRealmUseCase;
-import com.example.IAM_SERVER.Realm.Domain.ValueObjects.RealmKey;
+
 
 import com.example.IAM_SERVER.Realm.Dtos.ServiceLayerin.RegisterRealmCommand;
 import com.example.IAM_SERVER.Realm.Exceptions.RealmKeyAlreadyExistsException;
+import com.example.IAM_SERVER.Realm.Logging.CreateRealmUsecaseLogging.TrackRealmRegistration;
 import lombok.RequiredArgsConstructor;
 
 import org.springframework.stereotype.Service;
@@ -18,6 +21,7 @@ public class RegisterRealmService implements RegisterRealmUseCase {
     private final RealmDatabasePort realmDatabasePort;
 
     @Override
+    @TrackRealmRegistration
     @Transactional
     public Realm execute(RegisterRealmCommand command) {
 

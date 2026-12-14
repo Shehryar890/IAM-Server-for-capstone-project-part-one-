@@ -1,4 +1,3 @@
 databaseChangeLog:
-
   - include:
-      file: db/changelog/Updated_at Trigger/UpdatedatTrigger-001-createtable.sql
+      file: db/changelog/Updated_atTrigger/UpdatedatTrigger-001-createtable.sql

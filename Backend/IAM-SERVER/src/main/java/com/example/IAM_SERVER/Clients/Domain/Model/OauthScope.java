@@ -1,4 +1,4 @@
-
+package com.example.IAM_SERVER.Clients.Domain.Model;
 
 import com.example.IAM_SERVER.Clients.Domain.Exceptions.InvalidOauthScopeException;
 

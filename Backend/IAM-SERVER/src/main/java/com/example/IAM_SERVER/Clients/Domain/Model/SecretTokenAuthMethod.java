@@ -1,11 +1,13 @@
 package com.example.IAM_SERVER.Clients.Domain.Model;
 
 import com.example.IAM_SERVER.Clients.Domain.Exceptions.InvalidSecretTokenAuthMethodException;
+import com.example.IAM_SERVER.Clients.application.Services.Factories.ClientAuthenticationMethod;
+import com.example.IAM_SERVER.Clients.Domain.Model.valueobjects.SecretHash;
 
 import java.time.Instant;
 import java.util.UUID;
 
-public final class SecretTokenAuthMethod {
+public final class SecretTokenAuthMethod implements ClientAuthenticationMethod {
 
     private final UUID id;
     private final UUID clientAuthenticationId;

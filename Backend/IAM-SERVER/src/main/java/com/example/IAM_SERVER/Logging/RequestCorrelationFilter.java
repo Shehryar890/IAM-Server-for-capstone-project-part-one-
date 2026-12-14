@@ -1,4 +1,4 @@
-package com.example.IAM_SERVER.infrastructure.logging;
+package com.example.IAM_SERVER.Logging;
 
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;

@@ -1,8 +1,10 @@
 package com.example.IAM_SERVER.Realm.Exceptions;
 
-public class RealmDomainValidationException extends  RuntimeException{
+import com.example.IAM_SERVER.GlobalErrorHandling.GlobalExceptions.BadRequestException;
 
-    public RealmDomainValidationException (String message){
-        super(message);
+public class RealmDomainValidationException extends BadRequestException {
+
+    public RealmDomainValidationException(String message) {
+        super("REALM_DOMAIN_VALIDATION_FAILED", message);
     }
 }

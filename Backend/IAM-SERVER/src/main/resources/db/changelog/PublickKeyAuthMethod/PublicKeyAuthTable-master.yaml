@@ -1,4 +1,4 @@
 databaseChangeLog:
 
-  - include:
+- include:
       file: db/changelog/PublickKeyAuthMethod/PublicKeyAuthTable-001-createtable.sql

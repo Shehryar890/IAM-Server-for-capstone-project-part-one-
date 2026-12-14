@@ -1,4 +1,4 @@
-package com.example.IAM_SERVER.Common.Infrastructure.Logging.Annotation;
+package com.example.IAM_SERVER.Realm.Logging.CreateRealmUsecaseLogging;
 
 import java.lang.annotation.Documented;
 import java.lang.annotation.ElementType;

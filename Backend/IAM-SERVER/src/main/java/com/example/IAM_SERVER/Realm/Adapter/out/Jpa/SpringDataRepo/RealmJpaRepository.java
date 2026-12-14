@@ -1,4 +1,4 @@
-
+package com.example.IAM_SERVER.Realm.Adapter.out.Jpa.SpringDataRepo;
 
 
 import com.example.IAM_SERVER.Realm.Adapter.out.Jpa.Entities.RealmEntity;

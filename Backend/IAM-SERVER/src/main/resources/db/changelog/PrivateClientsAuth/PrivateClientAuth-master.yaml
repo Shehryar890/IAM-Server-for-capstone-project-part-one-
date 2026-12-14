@@ -1,2 +1,3 @@
 databaseChangeLog:
-  - include: db/changelog/PrivateClientAuth/PrivateClienAuthTable-001-createtable.sql
+  - include:
+     file: db/changelog/PrivateClientsAuth/PrivateClientAuthTable-001-createtable.sql

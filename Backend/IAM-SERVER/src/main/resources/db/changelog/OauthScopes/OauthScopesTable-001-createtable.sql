@@ -3,14 +3,15 @@
 
 --changeset iam:005-create-oauth-scope
 
-CREATE TABLE Oauth_Scope
+CREATE TABLE oauth_scope
 (
-    id          BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     code        VARCHAR(100) NOT NULL,
     description VARCHAR(255) NOT NULL,
     created_at  TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
-    CONSTRAINT uk_oauth_scope_code UNIQUE (code)
+    CONSTRAINT uk_oauth_scope_code
+        UNIQUE (code)
 );
 
 --changeset iam:006-insert-default-oauth-scopes

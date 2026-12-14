@@ -1,23 +1,24 @@
+--liquibase formatted sql
 
--
-CREATE TABLE PrivateClient_Authentication
+--changeset iam:create-private-client-authentication
+CREATE TABLE privateclient_authentication
 (
-    id              UUID PRIMARY KEY,
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     client_id       UUID NOT NULL,
-    auth_method_id  BIGINT NOT NULL,
+    auth_method_id  UUID NOT NULL,
     created_at      TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
-    CONSTRAINT fk_oauth_client_authentication_client
+    CONSTRAINT fk_pca_client_id
         FOREIGN KEY (client_id)
-        REFERENCES oauth_client(id)
+        REFERENCES Client(id)
         ON DELETE CASCADE,
 
-    CONSTRAINT fk_oauth_client_authentication_method
+    CONSTRAINT fk_pca_auth_method_id
         FOREIGN KEY (auth_method_id)
-        REFERENCES PrivateClient_authentication_method(id),
+        REFERENCES privateclient_authentication_method(id),
 
-    CONSTRAINT uq_oauth_client_authentication_client
+    CONSTRAINT uq_pca_client_id
         UNIQUE (client_id)
 );
 
-
+--rollback DROP TABLE privateclient_authentication;

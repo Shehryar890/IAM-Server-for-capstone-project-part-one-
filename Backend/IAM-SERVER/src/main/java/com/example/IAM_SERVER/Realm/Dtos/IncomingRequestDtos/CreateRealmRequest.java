@@ -1,4 +1,4 @@
-package com.example.IAM_SERVER.Realm.Dtos.ServiceLayerin.IncomingRequestDtos;
+package com.example.IAM_SERVER.Realm.Dtos.IncomingRequestDtos;
 
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;

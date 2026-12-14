@@ -3,15 +3,20 @@ databaseChangeLog:
   - include:
       file: db/changelog/platformAdmin/platformAdmin-master.yaml
   - include:
+      file: db/changelog/Updated_atTrigger/UpdatedatTrigger-master.yaml
+  - include:
       file:  db/changelog/KeysTable/KeysTable-master.yaml
   - include:
       file: db/changelog/RefreshToken/RefreshToken-master.yaml
+  - include:
+      file: db/changelog/RealmsTable/RealmTable-master.yaml
   - include:
       file: db/changelog/Client/ClientTABLE-master.yaml
   - include:
       file: db/changelog/IdentityPermissions/IdentityPermissions-master.yaml
   - include:
-      file: db/changelog/OauthScopes/OauthScopesTable-001-createtable.sql
+      file: db/changelog/OauthScopes/OauthScopesTable-master.yaml
+
 
   - include:
       file: db/changelog/ClientAuthMethods/ClientAuthMethods-master.yaml

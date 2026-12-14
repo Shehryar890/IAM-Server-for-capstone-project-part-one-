@@ -1,8 +1,10 @@
 package com.example.IAM_SERVER.platformAdmin.domain.exceptions;
 
-public class InvalidPasswordException extends RuntimeException{
-    public  String  message;
-    public InvalidPasswordException(String message){
-        super(message);
+import com.example.IAM_SERVER.GlobalErrorHandling.GlobalExceptions.BadRequestException;
+
+public class InvalidPasswordException extends BadRequestException {
+
+    public InvalidPasswordException(String message) {
+        super("INVALID_PASSWORD", message);
     }
 }
