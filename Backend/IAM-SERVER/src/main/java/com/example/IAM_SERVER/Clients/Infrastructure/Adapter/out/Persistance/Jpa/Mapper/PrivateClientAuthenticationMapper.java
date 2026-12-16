@@ -1,7 +1,7 @@
 
 package com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.Mapper;
 
-import com.example.IAM_SERVER.Clients.Domain.Model.ClientAggregate.PrivateClientAuthentication;
+import com.example.IAM_SERVER.Clients.Domain.Model.Entity.PrivateClientAuthentication;
 import com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.Entities.ClientEntity;
 import com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.Entities.PrivateClientAuthenticationEntity;
 import com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.Entities.PrivateClientAuthenticationMethodEntity;

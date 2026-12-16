@@ -1,6 +1,7 @@
 package com.example.IAM_SERVER.Clients.Domain.Model.ClientAggregate;
 
 import com.example.IAM_SERVER.Clients.Domain.Exceptions.ClientDomainException;
+import com.example.IAM_SERVER.Clients.Domain.Model.Entity.ClientRedirectUri;
 import com.example.IAM_SERVER.Clients.Domain.Model.valueobjects.RedirectUri;
 import org.junit.jupiter.api.Test;
 

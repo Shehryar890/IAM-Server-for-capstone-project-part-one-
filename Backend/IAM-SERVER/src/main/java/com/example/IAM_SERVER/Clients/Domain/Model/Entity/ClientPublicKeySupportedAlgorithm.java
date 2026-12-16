@@ -1,5 +1,5 @@
 
-package com.example.IAM_SERVER.Clients.Domain.Model;
+package com.example.IAM_SERVER.Clients.Domain.Model.Entity;
 
 import com.example.IAM_SERVER.Clients.Domain.Exceptions.ClientDomainException;
 

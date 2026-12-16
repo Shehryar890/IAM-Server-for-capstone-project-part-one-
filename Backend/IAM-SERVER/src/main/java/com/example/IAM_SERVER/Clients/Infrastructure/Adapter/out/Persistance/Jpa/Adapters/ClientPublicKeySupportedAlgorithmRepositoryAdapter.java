@@ -1,7 +1,7 @@
 
 package com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.Adapters;
 
-import com.example.IAM_SERVER.Clients.Domain.Model.ClientPublicKeySupportedAlgorithm;
+import com.example.IAM_SERVER.Clients.Domain.Model.Entity.ClientPublicKeySupportedAlgorithm;
 import com.example.IAM_SERVER.Clients.Domain.port.out.Persistance.Client.ClientPublicKeySupportedAlgorithmRepositoryPort;
 import com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.JpaRepository.ClientPublicKeySupportedAlgorithmJpaRepository;
 import com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.Mapper.ClientPublicKeySupportedAlgorithmMapper;

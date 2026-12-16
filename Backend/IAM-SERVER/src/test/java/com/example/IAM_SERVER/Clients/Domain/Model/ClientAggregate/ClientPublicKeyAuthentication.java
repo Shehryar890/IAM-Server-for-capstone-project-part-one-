@@ -1,6 +1,8 @@
 package com.example.IAM_SERVER.Clients.Domain.Model.ClientAggregate;
 
 import com.example.IAM_SERVER.Clients.Domain.Exceptions.ClientDomainException;
+import com.example.IAM_SERVER.Clients.Domain.Model.Entity.ClientPublicKeyAuthentication;
+import com.example.IAM_SERVER.Clients.Domain.Model.Enum.ClientPublicKey;
 import org.junit.jupiter.api.Test;
 
 import java.math.BigInteger;

@@ -1,4 +1,4 @@
-package com.example.IAM_SERVER.Clients.application.Services.AuthMethodPersitorFactory;
+package com.example.IAM_SERVER.Clients.application.Services.Factories.AuthMethodPersitorFactory;
 
 import com.example.IAM_SERVER.Clients.Domain.Exceptions.ClientDomainException;
 import com.example.IAM_SERVER.Clients.Domain.Model.Entity.ClientPublicKeyAuthentication;

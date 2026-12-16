@@ -1,4 +1,4 @@
-package com.example.IAM_SERVER.Clients.Domain.Model.ClientAggregate;
+package com.example.IAM_SERVER.Clients.Domain.Model.Enum;
 
 import com.example.IAM_SERVER.Clients.Domain.Exceptions.ClientDomainException;
 

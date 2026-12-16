@@ -1,7 +1,7 @@
 
 package com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.Adapters;
 
-import com.example.IAM_SERVER.Clients.Domain.Model.ClientAggregate.ClientRedirectUri;
+import com.example.IAM_SERVER.Clients.Domain.Model.Entity.ClientRedirectUri;
 import com.example.IAM_SERVER.Clients.Domain.Model.valueobjects.RedirectUri;
 import com.example.IAM_SERVER.Clients.Domain.port.out.Persistance.Client.ClientRedirectUriRepositoryPort;
 

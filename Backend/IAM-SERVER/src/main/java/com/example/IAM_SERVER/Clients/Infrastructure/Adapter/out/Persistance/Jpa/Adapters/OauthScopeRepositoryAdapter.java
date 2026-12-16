@@ -3,7 +3,7 @@ package com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jp
 
 
 
-import com.example.IAM_SERVER.Clients.Domain.Model.OauthScope;
+import com.example.IAM_SERVER.Clients.Domain.Model.Entity.OauthScope;
 import com.example.IAM_SERVER.Clients.Domain.port.out.Persistance.Client.OauthScopeRepositoryPort;
 import com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.JpaRepository.OauthScopeJpaRepository;
 import com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.Mapper.OauthScopeMapper;

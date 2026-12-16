@@ -1,4 +1,4 @@
-package com.example.IAM_SERVER.Clients.Domain.Model.ClientAggregate;
+package com.example.IAM_SERVER.Clients.Domain.Model.Entity;
 
 import com.example.IAM_SERVER.Clients.Domain.Exceptions.ClientDomainException;
 import com.example.IAM_SERVER.Clients.Domain.Model.valueobjects.RedirectUri;

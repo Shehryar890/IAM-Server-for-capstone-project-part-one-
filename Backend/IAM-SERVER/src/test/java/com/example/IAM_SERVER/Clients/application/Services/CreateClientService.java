@@ -1,236 +1,921 @@
 package com.example.IAM_SERVER.Clients.application.Services;
 
-import com.example.IAM_SERVER.Clients.Domain.Model.ClientAggregate.*;
-import com.example.IAM_SERVER.Clients.Domain.Model.OauthScope;
-import com.example.IAM_SERVER.Clients.Domain.Model.valueobjects.RedirectUri;
+import com.example.IAM_SERVER.Clients.DTOS.Controller.ClientAuthenticationRequest;
 import com.example.IAM_SERVER.Clients.Domain.Exceptions.ClientDomainException;
 import com.example.IAM_SERVER.Clients.Domain.Exceptions.ClientResourceNotFoundException;
-import com.example.IAM_SERVER.Clients.Domain.port.in.web.CreateClientUseCase;
+import com.example.IAM_SERVER.Clients.Domain.Model.Entity.Client;
+import com.example.IAM_SERVER.Clients.Domain.Model.Entity.ClientRedirectUri;
+import com.example.IAM_SERVER.Clients.Domain.Model.Entity.ClientScope;
+import com.example.IAM_SERVER.Clients.Domain.Model.Entity.PrivateClientAuthentication;
+import com.example.IAM_SERVER.Clients.Domain.Model.Entity.OauthScope;
+import com.example.IAM_SERVER.Clients.Domain.Model.Enum.AuthMethodType;
+import com.example.IAM_SERVER.Clients.Domain.Model.Enum.ClientType;
 import com.example.IAM_SERVER.Clients.Domain.port.out.Persistance.Client.*;
-import com.example.IAM_SERVER.Clients.application.Services.Factories.AuthMethodFactory;
-import com.example.IAM_SERVER.Clients.application.Services.Factories.AuthMethodFactorySelector;
-import com.example.IAM_SERVER.Clients.application.Services.Factories.ClientAuthenticationMethod;
-import com.example.IAM_SERVER.Clients.application.Services.AuthMethodPersitorFactory.AuthMethodPersister;
-
+import com.example.IAM_SERVER.Clients.application.Services.Factories.AuthMethodPersitorFactory.AuthMethodPersister;
+import com.example.IAM_SERVER.Clients.application.Services.Factories.AuthMethodPersitorFactory.AuthMethodPersisterSelector;
+import com.example.IAM_SERVER.Clients.application.Services.Factories.AuthMethodDomainFactory.AuthMethodFactory;
+import com.example.IAM_SERVER.Clients.application.Services.Factories.AuthMethodDomainFactory.AuthMethodFactorySelector;
+import com.example.IAM_SERVER.Clients.application.Services.Factories.AuthMethodDomainFactory.ClientAuthenticationMethod;
 import com.example.IAM_SERVER.Realm.Domain.Model.Realm;
 import com.example.IAM_SERVER.Realm.Domain.Port.Database.RealmDatabasePort;
 
-import lombok.RequiredArgsConstructor;
-import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 
-import java.util.HashSet;
+import org.mockito.ArgumentCaptor;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+
+import java.time.Instant;
 import java.util.List;
-import java.util.Set;
+import java.util.Optional;
 import java.util.UUID;
-import java.util.stream.Collectors;
 
-@Service
-@RequiredArgsConstructor
-public class CreateClientService implements CreateClientUseCase {
+import static org.junit.jupiter.api.Assertions.*;
 
-    // Realm persistence
-    private final RealmDatabasePort realmDatabasePort;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
 
-    // Client persistence
-    private final ClientRepositoryPort clientRepositoryPort;
-    private final ClientRedirectUriRepositoryPort clientRedirectUriRepositoryPort;
-    private final ClientScopeRepositoryPort clientScopeRepositoryPort;
+import static org.mockito.Mockito.*;
 
-    // OAuth scope persistence
-    private final OauthScopeRepositoryPort oauthScopeRepositoryPort;
+@ExtendWith(MockitoExtension.class)
+class CreateClientServiceTest {
 
-    // Client authentication persistence
-    private final PrivateClientAuthenticationMethodRepositoryPort
+    @Mock
+    private RealmDatabasePort realmDatabasePort;
+
+    @Mock
+    private ClientRepositoryPort clientRepositoryPort;
+
+    @Mock
+    private ClientRedirectUriRepositoryPort clientRedirectUriRepositoryPort;
+
+    @Mock
+    private ClientScopeRepositoryPort clientScopeRepositoryPort;
+
+    @Mock
+    private OauthScopeRepositoryPort oauthScopeRepositoryPort;
+
+    @Mock
+    private PrivateClientAuthenticationMethodRepositoryPort
             privateClientAuthenticationMethodRepositoryPort;
 
-    private final PrivateClientAuthenticationRepositoryPort
+    @Mock
+    private PrivateClientAuthenticationRepositoryPort
             privateClientAuthenticationRepositoryPort;
 
-    // Authentication factory selection
-    private final AuthMethodFactorySelector authMethodFactorySelector;
+    @Mock
+    private AuthMethodFactorySelector authMethodFactorySelector;
 
-    // Authentication persistence selection
-    private final com.example.IAM_SERVER.Clients.Infrastructure.Persistance.Jpa.AuthMethodPersitorFactory.AuthMethodPersisterSelector
-            authMethodPersisterSelector;
+    @Mock
+    private AuthMethodPersisterSelector authMethodPersisterSelector;
 
 
-    @Override
-    @Transactional
-    public Client execute(CreateClientCommand command) {
+    private CreateClientService service;
 
-        // 1. Fetch and validate Realm.
+    private UUID realmId;
+    private UUID clientDatabaseId;
 
-        Realm realm = realmDatabasePort.findById(command.realmId())
-                .orElseThrow(() ->
-                        new ClientResourceNotFoundException(
-                                "CLIENT_REALM_NOT_FOUND",
-                                "Requested realm does not exist."
+    private Realm realm;
+
+    private Client savedClient;
+
+    private Instant now;
+
+
+    // ---------------------------------------------------------
+    // Setup
+    // ---------------------------------------------------------
+
+    @BeforeEach
+    void setUp() {
+
+        service = new CreateClientService(
+                realmDatabasePort,
+                clientRepositoryPort,
+                clientRedirectUriRepositoryPort,
+                clientScopeRepositoryPort,
+                oauthScopeRepositoryPort,
+                privateClientAuthenticationMethodRepositoryPort,
+                privateClientAuthenticationRepositoryPort,
+                authMethodFactorySelector,
+                authMethodPersisterSelector
+        );
+
+        realmId = UUID.randomUUID();
+        clientDatabaseId = UUID.randomUUID();
+
+        now = Instant.now();
+
+        realm = mock(Realm.class);
+    }
+
+
+    // ---------------------------------------------------------
+    // Helpers
+    // ---------------------------------------------------------
+
+    private void stubEnabledRealm() {
+
+        when(realmDatabasePort.findById(realmId))
+                .thenReturn(Optional.of(realm));
+
+        when(realm.isEnabled())
+                .thenReturn(true);
+    }
+
+
+    private void stubRealmId() {
+
+        when(realm.getRealmId())
+                .thenReturn(realmId);
+    }
+
+
+    private void stubDisabledRealm() {
+
+        when(realmDatabasePort.findById(realmId))
+                .thenReturn(Optional.of(realm));
+
+        when(realm.isEnabled())
+                .thenReturn(false);
+    }
+
+
+    private Client createSavedClient(ClientType type) {
+
+        return Client.reconstitute(
+                clientDatabaseId,
+                realmId,
+                type == ClientType.PRIVATE
+                        ? "private-client"
+                        : "test-client",
+                type == ClientType.PRIVATE
+                        ? "Private Client"
+                        : "Test Client",
+                type,
+                now,
+                now
+        );
+    }
+
+
+    private void stubClientSave(ClientType type) {
+
+        savedClient = createSavedClient(type);
+
+        when(clientRepositoryPort.save(any(Client.class)))
+                .thenReturn(savedClient);
+    }
+
+
+    private void configurePrivateClient() {
+
+        stubClientSave(ClientType.PRIVATE);
+    }
+
+
+    private CreateClientCommand publicCommand(
+            List<String> redirectUris,
+            List<UUID> scopeIds
+    ) {
+
+        return new CreateClientCommand(
+                realmId,
+                "test-client",
+                "Test Client",
+                ClientType.PUBLIC,
+                redirectUris,
+                scopeIds,
+                null,
+                null
+        );
+    }
+
+
+    private CreateClientCommand privateCommand(
+            UUID authenticationMethodId,
+            ClientAuthenticationRequest authenticationRequest
+    ) {
+
+        return new CreateClientCommand(
+                realmId,
+                "private-client",
+                "Private Client",
+                ClientType.PRIVATE,
+                List.of("https://example.com/callback"),
+                List.of(),
+                authenticationMethodId,
+                authenticationRequest
+        );
+    }
+
+
+    private OauthScope createScope(UUID id) {
+
+        return OauthScope.reconstitute(
+                id,
+                "openid",
+                "OpenID scope",
+                now
+        );
+    }
+
+
+    // ---------------------------------------------------------
+    // 1. Realm validation
+    // ---------------------------------------------------------
+
+    @Test
+    void execute_shouldThrowException_whenRealmDoesNotExist() {
+
+        when(realmDatabasePort.findById(realmId))
+                .thenReturn(Optional.empty());
+
+        CreateClientCommand command =
+                publicCommand(List.of(), List.of());
+
+        assertThrows(
+                ClientResourceNotFoundException.class,
+                () -> service.execute(command)
+        );
+
+        verify(clientRepositoryPort, never())
+                .save(any());
+
+        verifyNoInteractions(oauthScopeRepositoryPort);
+    }
+
+
+    @Test
+    void execute_shouldThrowException_whenRealmIsDisabled() {
+
+        stubDisabledRealm();
+
+        CreateClientCommand command =
+                publicCommand(List.of(), List.of());
+
+        assertThrows(
+                ClientDomainException.class,
+                () -> service.execute(command)
+        );
+
+        verify(clientRepositoryPort, never())
+                .save(any());
+
+        verifyNoInteractions(oauthScopeRepositoryPort);
+        verifyNoInteractions(clientRedirectUriRepositoryPort);
+        verifyNoInteractions(clientScopeRepositoryPort);
+    }
+
+
+    // ---------------------------------------------------------
+    // 2. Scope validation
+    // ---------------------------------------------------------
+
+    @Test
+    void execute_shouldThrowException_whenScopeIdsAreNull() {
+
+        stubEnabledRealm();
+
+        CreateClientCommand command =
+                publicCommand(List.of(), null);
+
+        assertThrows(
+                ClientDomainException.class,
+                () -> service.execute(command)
+        );
+
+        verify(clientRepositoryPort, never())
+                .save(any());
+    }
+
+
+    @Test
+    void execute_shouldThrowException_whenScopeIdsContainDuplicates() {
+
+        stubEnabledRealm();
+
+        UUID scopeId = UUID.randomUUID();
+
+        CreateClientCommand command =
+                publicCommand(
+                        List.of(),
+                        List.of(scopeId, scopeId)
+                );
+
+        assertThrows(
+                ClientDomainException.class,
+                () -> service.execute(command)
+        );
+
+        verifyNoInteractions(oauthScopeRepositoryPort);
+
+        verify(clientRepositoryPort, never())
+                .save(any());
+    }
+
+
+    @Test
+    void execute_shouldThrowException_whenRequestedScopeDoesNotExist() {
+
+        stubEnabledRealm();
+
+        UUID scopeId = UUID.randomUUID();
+
+        when(oauthScopeRepositoryPort.findAllByIds(List.of(scopeId)))
+                .thenReturn(List.of());
+
+        CreateClientCommand command =
+                publicCommand(List.of(), List.of(scopeId));
+
+        assertThrows(
+                ClientResourceNotFoundException.class,
+                () -> service.execute(command)
+        );
+
+        verify(clientRepositoryPort, never())
+                .save(any());
+    }
+
+
+    @Test
+    void execute_shouldContinue_whenScopeIdsAreEmpty() {
+
+        stubEnabledRealm();
+        stubRealmId();
+        stubClientSave(ClientType.PUBLIC);
+
+        CreateClientCommand command =
+                publicCommand(List.of(), List.of());
+
+        Client result = service.execute(command);
+
+        assertSame(savedClient, result);
+
+        verify(oauthScopeRepositoryPort, never())
+                .findAllByIds(anyList());
+
+        ArgumentCaptor<List<ClientScope>> captor =
+                ArgumentCaptor.forClass(List.class);
+
+        verify(clientScopeRepositoryPort)
+                .saveAll(captor.capture());
+
+        assertTrue(captor.getValue().isEmpty());
+    }
+
+
+    @Test
+    void execute_shouldCreateAssociations_forExistingScopes() {
+
+        stubEnabledRealm();
+        stubRealmId();
+        stubClientSave(ClientType.PUBLIC);
+
+        UUID firstScopeId = UUID.randomUUID();
+        UUID secondScopeId = UUID.randomUUID();
+
+        OauthScope firstScope = createScope(firstScopeId);
+        OauthScope secondScope = createScope(secondScopeId);
+
+        List<UUID> requestedIds =
+                List.of(firstScopeId, secondScopeId);
+
+        when(oauthScopeRepositoryPort.findAllByIds(requestedIds))
+                .thenReturn(List.of(firstScope, secondScope));
+
+        CreateClientCommand command =
+                publicCommand(List.of(), requestedIds);
+
+        ArgumentCaptor<List<ClientScope>> captor =
+                ArgumentCaptor.forClass(List.class);
+
+        Client result = service.execute(command);
+
+        assertSame(savedClient, result);
+
+        verify(clientScopeRepositoryPort)
+                .saveAll(captor.capture());
+
+        List<ClientScope> associations = captor.getValue();
+
+        assertEquals(2, associations.size());
+
+        assertEquals(
+                clientDatabaseId,
+                associations.get(0).getClientId()
+        );
+
+        assertEquals(
+                clientDatabaseId,
+                associations.get(1).getClientId()
+        );
+
+        assertEquals(
+                firstScopeId,
+                associations.get(0).getScopeId()
+        );
+
+        assertEquals(
+                secondScopeId,
+                associations.get(1).getScopeId()
+        );
+    }
+
+
+    // ---------------------------------------------------------
+    // 3. Public client creation
+    // ---------------------------------------------------------
+
+    @Test
+    void execute_shouldCreateAndReturnPublicClient() {
+
+        stubEnabledRealm();
+        stubRealmId();
+        stubClientSave(ClientType.PUBLIC);
+
+        CreateClientCommand command =
+                publicCommand(
+                        List.of("https://example.com/callback"),
+                        List.of()
+                );
+
+        Client result = service.execute(command);
+
+        assertSame(savedClient, result);
+
+        assertEquals(clientDatabaseId, result.getId());
+        assertEquals(realmId, result.getRealmId());
+        assertEquals(ClientType.PUBLIC, result.getClientType());
+
+        ArgumentCaptor<Client> captor =
+                ArgumentCaptor.forClass(Client.class);
+
+        verify(clientRepositoryPort)
+                .save(captor.capture());
+
+        Client unsavedClient = captor.getValue();
+
+        assertNull(unsavedClient.getId());
+
+        assertEquals(realmId, unsavedClient.getRealmId());
+        assertEquals("test-client", unsavedClient.getClientId());
+        assertEquals("Test Client", unsavedClient.getName());
+        assertEquals(ClientType.PUBLIC, unsavedClient.getClientType());
+
+        verifyNoInteractions(authMethodFactorySelector);
+        verifyNoInteractions(authMethodPersisterSelector);
+        verifyNoInteractions(privateClientAuthenticationRepositoryPort);
+        verifyNoInteractions(privateClientAuthenticationMethodRepositoryPort);
+    }
+
+
+    // ---------------------------------------------------------
+    // 4. Redirect URI handling
+    // ---------------------------------------------------------
+
+    @Test
+    void execute_shouldThrowException_whenRedirectUrisAreNull() {
+
+        stubEnabledRealm();
+        stubRealmId();
+        stubClientSave(ClientType.PUBLIC);
+
+        CreateClientCommand command =
+                publicCommand(null, List.of());
+
+        assertThrows(
+                ClientDomainException.class,
+                () -> service.execute(command)
+        );
+
+        verify(clientRepositoryPort)
+                .save(any(Client.class));
+
+        verify(clientRedirectUriRepositoryPort, never())
+                .saveAll(anyList());
+    }
+
+
+    @Test
+    void execute_shouldSaveRedirectUriAssociations() {
+
+        stubEnabledRealm();
+        stubRealmId();
+        stubClientSave(ClientType.PUBLIC);
+
+        List<String> uris = List.of(
+                "https://example.com/callback",
+                "https://example.com/login"
+        );
+
+        CreateClientCommand command =
+                publicCommand(uris, List.of());
+
+        ArgumentCaptor<List<ClientRedirectUri>> captor =
+                ArgumentCaptor.forClass(List.class);
+
+        service.execute(command);
+
+        verify(clientRedirectUriRepositoryPort)
+                .saveAll(captor.capture());
+
+        List<ClientRedirectUri> associations = captor.getValue();
+
+        assertEquals(2, associations.size());
+
+        assertEquals(
+                clientDatabaseId,
+                associations.get(0).getClientId()
+        );
+
+        assertEquals(
+                "https://example.com/callback",
+                associations.get(0).getRedirectUri().value()
+        );
+
+        assertEquals(
+                "https://example.com/login",
+                associations.get(1).getRedirectUri().value()
+        );
+    }
+
+
+    @Test
+    void execute_shouldSaveEmptyRedirectUriList_whenListIsEmpty() {
+
+        stubEnabledRealm();
+        stubRealmId();
+        stubClientSave(ClientType.PUBLIC);
+
+        CreateClientCommand command =
+                publicCommand(List.of(), List.of());
+
+        service.execute(command);
+
+        ArgumentCaptor<List<ClientRedirectUri>> captor =
+                ArgumentCaptor.forClass(List.class);
+
+        verify(clientRedirectUriRepositoryPort)
+                .saveAll(captor.capture());
+
+        assertTrue(captor.getValue().isEmpty());
+    }
+
+
+    @Test
+    void execute_shouldPropagateException_whenRedirectUriIsInvalid() {
+
+        stubEnabledRealm();
+        stubRealmId();
+        stubClientSave(ClientType.PUBLIC);
+
+        CreateClientCommand command =
+                publicCommand(
+                        List.of("not-an-absolute-uri"),
+                        List.of()
+                );
+
+        assertThrows(
+                RuntimeException.class,
+                () -> service.execute(command)
+        );
+
+        verify(clientRedirectUriRepositoryPort, never())
+                .saveAll(anyList());
+    }
+
+
+    // ---------------------------------------------------------
+    // 5. Private client authentication
+    // ---------------------------------------------------------
+
+    @Test
+    void execute_shouldThrowException_whenPrivateClientAuthenticationIdIsNull() {
+
+        stubEnabledRealm();
+        stubRealmId();
+        configurePrivateClient();
+
+        CreateClientCommand command =
+                privateCommand(null, null);
+
+        assertThrows(
+                ClientDomainException.class,
+                () -> service.execute(command)
+        );
+
+        verifyNoInteractions(privateClientAuthenticationMethodRepositoryPort);
+        verifyNoInteractions(authMethodFactorySelector);
+        verifyNoInteractions(authMethodPersisterSelector);
+    }
+
+
+    @Test
+    void execute_shouldThrowException_whenAuthenticationMethodDoesNotExist() {
+
+        stubEnabledRealm();
+        stubRealmId();
+        configurePrivateClient();
+
+        UUID authenticationMethodId = UUID.randomUUID();
+
+        when(privateClientAuthenticationMethodRepositoryPort
+                .findTypeById(authenticationMethodId))
+                .thenReturn(Optional.empty());
+
+        CreateClientCommand command =
+                privateCommand(authenticationMethodId, null);
+
+        assertThrows(
+                ClientResourceNotFoundException.class,
+                () -> service.execute(command)
+        );
+
+        verify(privateClientAuthenticationRepositoryPort, never())
+                .save(any());
+
+        verifyNoInteractions(authMethodFactorySelector);
+        verifyNoInteractions(authMethodPersisterSelector);
+    }
+
+
+    @Test
+    void execute_shouldCreatePrivateClientAuthenticationAssociation() {
+
+        stubEnabledRealm();
+        stubRealmId();
+        configurePrivateClient();
+
+        UUID authenticationMethodId = UUID.randomUUID();
+        UUID associationId = UUID.randomUUID();
+
+        when(privateClientAuthenticationMethodRepositoryPort
+                .findTypeById(authenticationMethodId))
+                .thenReturn(Optional.of(AuthMethodType.CLIENT_SECRET_BASIC));
+
+        PrivateClientAuthentication savedAssociation =
+                PrivateClientAuthentication.reconstitute(
+                        associationId,
+                        clientDatabaseId,
+                        authenticationMethodId,
+                        now
+                );
+
+        when(privateClientAuthenticationRepositoryPort.save(any()))
+                .thenReturn(savedAssociation);
+
+        AuthMethodFactory factory = mock(AuthMethodFactory.class);
+        AuthMethodPersister persister = mock(AuthMethodPersister.class);
+
+        ClientAuthenticationRequest request =
+                new ClientAuthenticationRequest(
+                        null,
+                        null,
+                        null,
+                        "test-secret"
+                );
+
+        ClientAuthenticationMethod configuration =
+                mock(ClientAuthenticationMethod.class);
+
+        when(authMethodFactorySelector.getFactory(
+                AuthMethodType.CLIENT_SECRET_BASIC
+        )).thenReturn(factory);
+
+        when(factory.create(request, associationId))
+                .thenReturn(configuration);
+
+        when(authMethodPersisterSelector.getPersister(
+                AuthMethodType.CLIENT_SECRET_BASIC
+        )).thenReturn(persister);
+
+        CreateClientCommand command =
+                privateCommand(authenticationMethodId, request);
+
+        Client result = service.execute(command);
+
+        assertSame(savedClient, result);
+
+        ArgumentCaptor<PrivateClientAuthentication> captor =
+                ArgumentCaptor.forClass(PrivateClientAuthentication.class);
+
+        verify(privateClientAuthenticationRepositoryPort)
+                .save(captor.capture());
+
+        PrivateClientAuthentication unsavedAssociation =
+                captor.getValue();
+
+        assertNull(unsavedAssociation.getId());
+
+        assertEquals(
+                clientDatabaseId,
+                unsavedAssociation.getClientId()
+        );
+
+        assertEquals(
+                authenticationMethodId,
+                unsavedAssociation.getAuthenticationMethodId()
+        );
+
+        verify(factory).create(request, associationId);
+        verify(persister).save(configuration);
+    }
+
+
+    @Test
+    void execute_shouldUsePublicKeyFactory_whenAuthenticationTypeIsPrivateKeyJwt() {
+
+        stubEnabledRealm();
+        stubRealmId();
+        configurePrivateClient();
+
+        UUID authenticationMethodId = UUID.randomUUID();
+        UUID associationId = UUID.randomUUID();
+
+        when(privateClientAuthenticationMethodRepositoryPort
+                .findTypeById(authenticationMethodId))
+                .thenReturn(Optional.of(AuthMethodType.PRIVATE_KEY_JWT));
+
+        PrivateClientAuthentication savedAssociation =
+                PrivateClientAuthentication.reconstitute(
+                        associationId,
+                        clientDatabaseId,
+                        authenticationMethodId,
+                        now
+                );
+
+        when(privateClientAuthenticationRepositoryPort.save(any()))
+                .thenReturn(savedAssociation);
+
+        AuthMethodFactory factory = mock(AuthMethodFactory.class);
+        AuthMethodPersister persister = mock(AuthMethodPersister.class);
+
+        ClientAuthenticationRequest request =
+                new ClientAuthenticationRequest(
+                        "key-1",
+                        UUID.randomUUID(),
+                        "public-key-pem",
+                        null
+                );
+
+        ClientAuthenticationMethod configuration =
+                mock(ClientAuthenticationMethod.class);
+
+        when(authMethodFactorySelector.getFactory(
+                AuthMethodType.PRIVATE_KEY_JWT
+        )).thenReturn(factory);
+
+        when(factory.create(request, associationId))
+                .thenReturn(configuration);
+
+        when(authMethodPersisterSelector.getPersister(
+                AuthMethodType.PRIVATE_KEY_JWT
+        )).thenReturn(persister);
+
+        CreateClientCommand command =
+                privateCommand(authenticationMethodId, request);
+
+        service.execute(command);
+
+        verify(authMethodFactorySelector)
+                .getFactory(AuthMethodType.PRIVATE_KEY_JWT);
+
+        verify(factory).create(request, associationId);
+
+        verify(authMethodPersisterSelector)
+                .getPersister(AuthMethodType.PRIVATE_KEY_JWT);
+
+        verify(persister).save(configuration);
+    }
+
+
+    @Test
+    void execute_shouldPropagateException_whenFactoryFails() {
+
+        stubEnabledRealm();
+        stubRealmId();
+        configurePrivateClient();
+
+        UUID authenticationMethodId = UUID.randomUUID();
+        UUID associationId = UUID.randomUUID();
+
+        when(privateClientAuthenticationMethodRepositoryPort
+                .findTypeById(authenticationMethodId))
+                .thenReturn(Optional.of(AuthMethodType.CLIENT_SECRET_BASIC));
+
+        when(privateClientAuthenticationRepositoryPort.save(any()))
+                .thenReturn(
+                        PrivateClientAuthentication.reconstitute(
+                                associationId,
+                                clientDatabaseId,
+                                authenticationMethodId,
+                                now
                         )
                 );
 
-        // Keep your Realm enabled-state validation here.
-        // If the realm is disabled, use ClientConflictException
-        // if your policy treats that state as a creation conflict.
+        AuthMethodFactory factory = mock(AuthMethodFactory.class);
 
+        ClientAuthenticationRequest request =
+                new ClientAuthenticationRequest(
+                        null,
+                        null,
+                        null,
+                        "secret"
+                );
 
-        // 2. Validate incoming scope IDs.
+        RuntimeException failure =
+                new IllegalStateException("Factory failure");
 
-        List<UUID> requestedScopeIds = command.scopeIds();
+        when(authMethodFactorySelector.getFactory(
+                AuthMethodType.CLIENT_SECRET_BASIC
+        )).thenReturn(factory);
 
-        if (requestedScopeIds == null) {
-            throw new ClientDomainException(
-                    "CLIENT_SCOPE_IDS_NULL",
-                    "OAuth scope IDs cannot be null."
-            );
-        }
+        when(factory.create(request, associationId))
+                .thenThrow(failure);
 
-        Set<UUID> uniqueScopeIds = new HashSet<>(requestedScopeIds);
+        CreateClientCommand command =
+                privateCommand(authenticationMethodId, request);
 
-        if (uniqueScopeIds.size() != requestedScopeIds.size()) {
-            throw new ClientDomainException(
-                    "DUPLICATE_CLIENT_SCOPE_IDS",
-                    "Duplicate OAuth scope IDs are not allowed."
-            );
-        }
-
-
-        // 3. Fetch and validate requested OAuth scopes.
-
-        List<OauthScope> existingScopes = requestedScopeIds.isEmpty()
-                ? List.of()
-                : oauthScopeRepositoryPort.findAllByIds(requestedScopeIds);
-
-        Set<UUID> existingScopeIds = existingScopes.stream()
-                .map(OauthScope::getId)
-                .collect(Collectors.toSet());
-
-        if (!existingScopeIds.equals(uniqueScopeIds)) {
-            throw new ClientResourceNotFoundException(
-                    "CLIENT_OAUTH_SCOPE_NOT_FOUND",
-                    "One or more requested OAuth scopes do not exist."
-            );
-        }
-
-
-        // 4. Create and persist Client.
-
-        Client client = Client.create(
-                realm.getRealmId(),
-                command.clientId(),
-                command.name(),
-                command.clientType()
+        RuntimeException thrown = assertThrows(
+                RuntimeException.class,
+                () -> service.execute(command)
         );
 
-        Client savedClient = clientRepositoryPort.save(client);
+        assertSame(failure, thrown);
 
-        UUID savedClientId = savedClient.getId();
-
-
-        // 5. Create and persist Redirect URIs.
-
-        if (command.redirectUris() == null) {
-            throw new ClientDomainException(
-                    "CLIENT_REDIRECT_URIS_NULL",
-                    "Redirect URIs cannot be null."
-            );
-        }
-
-        List<ClientRedirectUri> redirectUris = command.redirectUris()
-                .stream()
-                .map(uri -> ClientRedirectUri.create(
-                        savedClientId,
-                        new RedirectUri(uri)
-                ))
-                .toList();
-
-        clientRedirectUriRepositoryPort.saveAll(redirectUris);
+        verifyNoInteractions(authMethodPersisterSelector);
+    }
 
 
-        // 6. Create and persist ClientScope associations.
+    @Test
+    void execute_shouldPropagateException_whenPersisterFails() {
 
-        List<ClientScope> clientScopes = existingScopes.stream()
-                .map(scope -> ClientScope.create(
-                        savedClientId,
-                        scope.getId()
-                ))
-                .toList();
+        stubEnabledRealm();
+        stubRealmId();
+        configurePrivateClient();
 
-        clientScopeRepositoryPort.saveAll(clientScopes);
+        UUID authenticationMethodId = UUID.randomUUID();
+        UUID associationId = UUID.randomUUID();
 
+        when(privateClientAuthenticationMethodRepositoryPort
+                .findTypeById(authenticationMethodId))
+                .thenReturn(Optional.of(AuthMethodType.CLIENT_SECRET_BASIC));
 
-        // 7. Handle private-client authentication.
-
-        if (savedClient.getClientType() == ClientType.PRIVATE) {
-
-            UUID authenticationMethodId =
-                    command.authenticationMethodId();
-
-            if (authenticationMethodId == null) {
-                throw new ClientDomainException(
-                        "CLIENT_AUTH_METHOD_ID_NULL",
-                        "Authentication method ID is required for private clients."
+        when(privateClientAuthenticationRepositoryPort.save(any()))
+                .thenReturn(
+                        PrivateClientAuthentication.reconstitute(
+                                associationId,
+                                clientDatabaseId,
+                                authenticationMethodId,
+                                now
+                        )
                 );
-            }
 
-            // Find authentication method and obtain its type.
+        AuthMethodFactory factory = mock(AuthMethodFactory.class);
+        AuthMethodPersister persister = mock(AuthMethodPersister.class);
 
-            AuthMethodType authenticationMethodType =
-                    privateClientAuthenticationMethodRepositoryPort
-                            .findTypeById(authenticationMethodId)
-                            .orElseThrow(() ->
-                                    new ClientResourceNotFoundException(
-                                            "CLIENT_AUTH_METHOD_NOT_FOUND",
-                                            "Requested authentication method does not exist."
-                                    )
-                            );
+        ClientAuthenticationRequest request =
+                new ClientAuthenticationRequest(
+                        null,
+                        null,
+                        null,
+                        "secret"
+                );
 
+        ClientAuthenticationMethod configuration =
+                mock(ClientAuthenticationMethod.class);
 
-            // Create client-authentication association.
+        RuntimeException failure =
+                new IllegalStateException("Persistence failure");
 
-            PrivateClientAuthentication authentication =
-                    PrivateClientAuthentication.create(
-                            savedClientId,
-                            authenticationMethodId
-                    );
+        when(authMethodFactorySelector.getFactory(
+                AuthMethodType.CLIENT_SECRET_BASIC
+        )).thenReturn(factory);
 
+        when(factory.create(request, associationId))
+                .thenReturn(configuration);
 
-            // Persist association and obtain generated ID.
+        when(authMethodPersisterSelector.getPersister(
+                AuthMethodType.CLIENT_SECRET_BASIC
+        )).thenReturn(persister);
 
-            PrivateClientAuthentication savedAuthentication =
-                    privateClientAuthenticationRepositoryPort.save(authentication);
+        doThrow(failure)
+                .when(persister)
+                .save(configuration);
 
+        CreateClientCommand command =
+                privateCommand(authenticationMethodId, request);
 
-            // Select factory.
+        RuntimeException thrown = assertThrows(
+                RuntimeException.class,
+                () -> service.execute(command)
+        );
 
-            AuthMethodFactory factory =
-                    authMethodFactorySelector.getFactory(
-                            authenticationMethodType
-                    );
+        assertSame(failure, thrown);
 
-
-            // Create method-specific domain object.
-
-            ClientAuthenticationMethod authenticationConfiguration =
-                    factory.create(
-                            command.authenticationmethoddata(),
-                            savedAuthentication.getId()
-                    );
-
-
-            // Select persister.
-
-            AuthMethodPersister persister =
-                    authMethodPersisterSelector.getPersister(
-                            authenticationMethodType
-                    );
-
-
-            // Persist method-specific domain object.
-
-            persister.save(authenticationConfiguration);
-        }
-
-        return savedClient;
+        verify(persister).save(configuration);
     }
 }

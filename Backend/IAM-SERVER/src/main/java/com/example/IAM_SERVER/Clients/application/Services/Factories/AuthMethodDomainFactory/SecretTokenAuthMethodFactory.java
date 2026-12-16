@@ -1,4 +1,4 @@
-package com.example.IAM_SERVER.Clients.application.Services.Factories;
+package com.example.IAM_SERVER.Clients.application.Services.Factories.AuthMethodDomainFactory;
 
 import com.example.IAM_SERVER.Clients.DTOS.Controller.ClientAuthenticationRequest;
 import com.example.IAM_SERVER.Clients.Domain.Exceptions.ClientDomainException;

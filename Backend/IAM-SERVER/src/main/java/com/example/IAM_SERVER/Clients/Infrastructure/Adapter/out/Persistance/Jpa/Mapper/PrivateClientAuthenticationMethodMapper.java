@@ -1,6 +1,6 @@
 package com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.Mapper;
 
-import com.example.IAM_SERVER.Clients.Domain.Model.ClientAggregate.PrivateClientAuthenticationMethod;
+import com.example.IAM_SERVER.Clients.Domain.Model.Entity.PrivateClientAuthenticationMethod;
 import com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.Entities.PrivateClientAuthenticationMethodEntity;
 import org.springframework.stereotype.Component;
 

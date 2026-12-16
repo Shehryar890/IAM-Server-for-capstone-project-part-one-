@@ -1,7 +1,7 @@
 package com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.SecretTokenMethod;
 
 import com.example.IAM_SERVER.Clients.Domain.Exceptions.ClientDomainException;
-import com.example.IAM_SERVER.Clients.Domain.Model.ClientSecretHasher;
+import com.example.IAM_SERVER.Clients.Domain.port.out.ClientSecretAuthPort.ClientSecretHasher;
 import com.example.IAM_SERVER.Clients.Domain.Model.valueobjects.SecretHash;
 import org.springframework.security.crypto.argon2.Argon2PasswordEncoder;
 import org.springframework.stereotype.Component;

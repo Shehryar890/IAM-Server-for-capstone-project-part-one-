@@ -10,7 +10,7 @@ import org.hibernate.annotations.ColumnDefault;
 import org.hibernate.annotations.Generated;
 import org.hibernate.generator.EventType;
 
-import com.example.IAM_SERVER.Clients.Domain.Model.ClientAggregate.ClientType;
+import com.example.IAM_SERVER.Clients.Domain.Model.Enum.ClientType;
 
 import java.time.Instant;
 import java.util.UUID;

@@ -1,9 +1,6 @@
-package com.example.IAM_SERVER.Clients.Infrastructure.Persistance.Jpa.AuthMethodPersitorFactory;
+package com.example.IAM_SERVER.Clients.application.Services.Factories.AuthMethodPersitorFactory;
 
 import com.example.IAM_SERVER.Clients.Domain.Model.Enum.AuthMethodType;
-import com.example.IAM_SERVER.Clients.application.Services.AuthMethodPersitorFactory.AuthMethodPersister;
-import com.example.IAM_SERVER.Clients.application.Services.AuthMethodPersitorFactory.PublicKeyAuthMethodPersister;
-import com.example.IAM_SERVER.Clients.application.Services.AuthMethodPersitorFactory.SecretTokenAuthMethodPersister;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 

@@ -1,6 +1,6 @@
 package com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.Adapters;
 
-import com.example.IAM_SERVER.Clients.Domain.Model.ClientAggregate.PrivateClientAuthentication;
+import com.example.IAM_SERVER.Clients.Domain.Model.Entity.PrivateClientAuthentication;
 import com.example.IAM_SERVER.Clients.Domain.port.out.Persistance.Client.PrivateClientAuthenticationRepositoryPort;
 
 import com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.Entities.ClientEntity;

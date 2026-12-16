@@ -1,89 +1,264 @@
-
 package com.example.IAM_SERVER.Clients.Domain.Model;
 
 import com.example.IAM_SERVER.Clients.Domain.Exceptions.ClientDomainException;
+import com.example.IAM_SERVER.Clients.Domain.Model.Entity.ClientPublicKeySupportedAlgorithm;
+import org.junit.jupiter.api.Test;
 
 import java.util.UUID;
 
-public class ClientPublicKeySupportedAlgorithm {
+import static org.junit.jupiter.api.Assertions.*;
 
-    private final UUID id;
-    private final String code;
-    private final String description;
+class ClientPublicKeySupportedAlgorithmTest {
 
-    private ClientPublicKeySupportedAlgorithm(
-            UUID id,
-            String code,
-            String description
-    ) {
-        this.id = validateId(id);
-        this.code = validateCode(code);
-        this.description = validateDescription(description);
+    // --------------------------------------------------
+    // RECONSTITUTE
+    // --------------------------------------------------
+
+    @Test
+    void reconstitute_ShouldCreateAlgorithm_WhenAllFieldsAreValid() {
+
+        // Arrange
+        UUID id = UUID.randomUUID();
+        String code = "RS256";
+        String description = "RSA Signature with SHA-256";
+
+        // Act
+        ClientPublicKeySupportedAlgorithm algorithm =
+                ClientPublicKeySupportedAlgorithm.reconstitute(
+                        id,
+                        code,
+                        description
+                );
+
+        // Assert
+        assertNotNull(algorithm);
+        assertEquals(id, algorithm.getId());
+        assertEquals(code, algorithm.getCode());
+        assertEquals(description, algorithm.getDescription());
     }
 
-    public static ClientPublicKeySupportedAlgorithm reconstitute(
-            UUID id,
-            String code,
-            String description
-    ) {
-        return new ClientPublicKeySupportedAlgorithm(
-                id,
-                code,
-                description
+
+    @Test
+    void reconstitute_ShouldThrowException_WhenIdIsNull() {
+
+        // Arrange
+        String code = "RS256";
+        String description = "RSA Signature with SHA-256";
+
+        // Act & Assert
+        assertThrows(
+                ClientDomainException.class,
+                () -> ClientPublicKeySupportedAlgorithm.reconstitute(
+                        null,
+                        code,
+                        description
+                )
         );
     }
 
-    private UUID validateId(UUID id) {
-        if (id == null) {
-            throw new ClientDomainException(
-                    "Supported algorithm ID cannot be null"
-            );
-        }
 
-        return id;
+    // --------------------------------------------------
+    // CODE VALIDATION
+    // --------------------------------------------------
+
+    @Test
+    void reconstitute_ShouldThrowException_WhenCodeIsNull() {
+
+        // Arrange
+        UUID id = UUID.randomUUID();
+        String description = "RSA Signature with SHA-256";
+
+        // Act & Assert
+        assertThrows(
+                ClientDomainException.class,
+                () -> ClientPublicKeySupportedAlgorithm.reconstitute(
+                        id,
+                        null,
+                        description
+                )
+        );
     }
 
-    private String validateCode(String code) {
-        if (code == null || code.isBlank()) {
-            throw new ClientDomainException(
-                    "Algorithm code cannot be empty"
-            );
-        }
 
-        if (code.length() > 20) {
-            throw new ClientDomainException(
-                    "Algorithm code cannot exceed 20 characters"
-            );
-        }
+    @Test
+    void reconstitute_ShouldThrowException_WhenCodeIsEmpty() {
 
-        return code;
+        // Arrange
+        UUID id = UUID.randomUUID();
+        String description = "RSA Signature with SHA-256";
+
+        // Act & Assert
+        assertThrows(
+                ClientDomainException.class,
+                () -> ClientPublicKeySupportedAlgorithm.reconstitute(
+                        id,
+                        "",
+                        description
+                )
+        );
     }
 
-    private String validateDescription(String description) {
-        if (description == null || description.isBlank()) {
-            throw new ClientDomainException(
-                    "Algorithm description cannot be empty"
-            );
-        }
 
-        if (description.length() > 255) {
-            throw new ClientDomainException(
-                    "Algorithm description cannot exceed 255 characters"
-            );
-        }
+    @Test
+    void reconstitute_ShouldThrowException_WhenCodeIsBlank() {
 
-        return description;
+        // Arrange
+        UUID id = UUID.randomUUID();
+        String description = "RSA Signature with SHA-256";
+
+        // Act & Assert
+        assertThrows(
+                ClientDomainException.class,
+                () -> ClientPublicKeySupportedAlgorithm.reconstitute(
+                        id,
+                        "   ",
+                        description
+                )
+        );
     }
 
-    public UUID getId() {
-        return id;
+
+    @Test
+    void reconstitute_ShouldAcceptCode_WhenLengthIsExactly20Characters() {
+
+        // Arrange
+        UUID id = UUID.randomUUID();
+        String code = "A".repeat(20);
+        String description = "Valid algorithm description";
+
+        // Act
+        ClientPublicKeySupportedAlgorithm algorithm =
+                ClientPublicKeySupportedAlgorithm.reconstitute(
+                        id,
+                        code,
+                        description
+                );
+
+        // Assert
+        assertEquals(code, algorithm.getCode());
+        assertEquals(20, algorithm.getCode().length());
     }
 
-    public String getCode() {
-        return code;
+
+    @Test
+    void reconstitute_ShouldThrowException_WhenCodeExceeds20Characters() {
+
+        // Arrange
+        UUID id = UUID.randomUUID();
+        String code = "A".repeat(21);
+        String description = "Valid algorithm description";
+
+        // Act & Assert
+        assertThrows(
+                ClientDomainException.class,
+                () -> ClientPublicKeySupportedAlgorithm.reconstitute(
+                        id,
+                        code,
+                        description
+                )
+        );
     }
 
-    public String getDescription() {
-        return description;
+
+    // --------------------------------------------------
+    // DESCRIPTION VALIDATION
+    // --------------------------------------------------
+
+    @Test
+    void reconstitute_ShouldThrowException_WhenDescriptionIsNull() {
+
+        // Arrange
+        UUID id = UUID.randomUUID();
+        String code = "RS256";
+
+        // Act & Assert
+        assertThrows(
+                ClientDomainException.class,
+                () -> ClientPublicKeySupportedAlgorithm.reconstitute(
+                        id,
+                        code,
+                        null
+                )
+        );
+    }
+
+
+    @Test
+    void reconstitute_ShouldThrowException_WhenDescriptionIsEmpty() {
+
+        // Arrange
+        UUID id = UUID.randomUUID();
+        String code = "RS256";
+
+        // Act & Assert
+        assertThrows(
+                ClientDomainException.class,
+                () -> ClientPublicKeySupportedAlgorithm.reconstitute(
+                        id,
+                        code,
+                        ""
+                )
+        );
+    }
+
+
+    @Test
+    void reconstitute_ShouldThrowException_WhenDescriptionIsBlank() {
+
+        // Arrange
+        UUID id = UUID.randomUUID();
+        String code = "RS256";
+
+        // Act & Assert
+        assertThrows(
+                ClientDomainException.class,
+                () -> ClientPublicKeySupportedAlgorithm.reconstitute(
+                        id,
+                        code,
+                        "   "
+                )
+        );
+    }
+
+
+    @Test
+    void reconstitute_ShouldAcceptDescription_WhenLengthIsExactly255Characters() {
+
+        // Arrange
+        UUID id = UUID.randomUUID();
+        String code = "RS256";
+        String description = "A".repeat(255);
+
+        // Act
+        ClientPublicKeySupportedAlgorithm algorithm =
+                ClientPublicKeySupportedAlgorithm.reconstitute(
+                        id,
+                        code,
+                        description
+                );
+
+        // Assert
+        assertEquals(description, algorithm.getDescription());
+        assertEquals(255, algorithm.getDescription().length());
+    }
+
+
+    @Test
+    void reconstitute_ShouldThrowException_WhenDescriptionExceeds255Characters() {
+
+        // Arrange
+        UUID id = UUID.randomUUID();
+        String code = "RS256";
+        String description = "A".repeat(256);
+
+        // Act & Assert
+        assertThrows(
+                ClientDomainException.class,
+                () -> ClientPublicKeySupportedAlgorithm.reconstitute(
+                        id,
+                        code,
+                        description
+                )
+        );
     }
 }

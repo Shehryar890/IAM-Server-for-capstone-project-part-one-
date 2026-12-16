@@ -1,7 +1,7 @@
-package com.example.IAM_SERVER.Clients.Domain.Model;
+package com.example.IAM_SERVER.Clients.Domain.Model.Entity;
 
 import com.example.IAM_SERVER.Clients.Domain.Exceptions.InvalidSecretTokenAuthMethodException;
-import com.example.IAM_SERVER.Clients.application.Services.Factories.ClientAuthenticationMethod;
+import com.example.IAM_SERVER.Clients.application.Services.Factories.AuthMethodDomainFactory.ClientAuthenticationMethod;
 import com.example.IAM_SERVER.Clients.Domain.Model.valueobjects.SecretHash;
 
 import java.time.Instant;

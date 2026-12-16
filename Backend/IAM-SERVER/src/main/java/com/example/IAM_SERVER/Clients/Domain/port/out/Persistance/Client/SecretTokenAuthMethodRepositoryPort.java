@@ -1,7 +1,7 @@
 
 package com.example.IAM_SERVER.Clients.Domain.port.out.Persistance.Client;
 
-import com.example.IAM_SERVER.Clients.Domain.Model.SecretTokenAuthMethod;
+import com.example.IAM_SERVER.Clients.Domain.Model.Entity.SecretTokenAuthMethod;
 
 import java.util.Optional;
 import java.util.UUID;

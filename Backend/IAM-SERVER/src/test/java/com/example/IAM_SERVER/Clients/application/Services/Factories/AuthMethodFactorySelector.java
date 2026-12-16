@@ -1,37 +1,78 @@
 package com.example.IAM_SERVER.Clients.application.Services.Factories;
 
-
 import com.example.IAM_SERVER.Clients.Domain.Exceptions.ClientDomainException;
-import com.example.IAM_SERVER.Clients.Domain.Model.ClientAggregate.AuthMethodType;
-import org.springframework.stereotype.Component;
+import com.example.IAM_SERVER.Clients.Domain.Model.Enum.AuthMethodType;
+import com.example.IAM_SERVER.Clients.application.Services.Factories.AuthMethodDomainFactory.AuthMethodFactory;
+import com.example.IAM_SERVER.Clients.application.Services.Factories.AuthMethodDomainFactory.AuthMethodFactorySelector;
+import com.example.IAM_SERVER.Clients.application.Services.Factories.AuthMethodDomainFactory.ClientPublicKeyAuthMethodFactory;
+import com.example.IAM_SERVER.Clients.application.Services.Factories.AuthMethodDomainFactory.SecretTokenAuthMethodFactory;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
 
-@Component
-public final class AuthMethodFactorySelector {
+import static org.junit.jupiter.api.Assertions.*;
 
-    private final ClientPublicKeyAuthMethodFactory publicKeyFactory;
-    private final SecretTokenAuthMethodFactory secretTokenFactory;
+class AuthMethodFactorySelectorTest {
 
-    public AuthMethodFactorySelector(
-            ClientPublicKeyAuthMethodFactory publicKeyFactory,
-            SecretTokenAuthMethodFactory secretTokenFactory
-    ) {
-        this.publicKeyFactory = publicKeyFactory;
-        this.secretTokenFactory = secretTokenFactory;
-    }
+    private AuthMethodFactorySelector selector;
 
-    public AuthMethodFactory getFactory(AuthMethodType type) {
+    private ClientPublicKeyAuthMethodFactory publicKeyFactory;
+    private SecretTokenAuthMethodFactory secretTokenFactory;
 
-        if (type == AuthMethodType.PRIVATE_KEY_JWT) {
-            return publicKeyFactory;
-        }
+    @BeforeEach
+    void setUp() {
 
-        if (type == AuthMethodType.CLIENT_SECRET_BASIC) {
-            return secretTokenFactory;
-        }
-
-        throw new ClientDomainException(
-                "Unsupported authentication method type"
+        publicKeyFactory = new ClientPublicKeyAuthMethodFactory(
+                null,
+                null,
+                null
         );
 
+        secretTokenFactory = new SecretTokenAuthMethodFactory(
+                null
+        );
+
+        selector = new AuthMethodFactorySelector(
+                publicKeyFactory,
+                secretTokenFactory
+        );
+    }
+
+    @Test
+    void shouldReturnPublicKeyFactoryWhenAuthenticationTypeIsPrivateKeyJwt() {
+
+        // Arrange
+        AuthMethodType type = AuthMethodType.PRIVATE_KEY_JWT;
+
+        // Act
+        AuthMethodFactory result = selector.getFactory(type);
+
+        // Assert
+        assertSame(publicKeyFactory, result);
+    }
+
+    @Test
+    void shouldReturnSecretTokenFactoryWhenAuthenticationTypeIsClientSecretBasic() {
+
+        // Arrange
+        AuthMethodType type = AuthMethodType.CLIENT_SECRET_BASIC;
+
+        // Act
+        AuthMethodFactory result = selector.getFactory(type);
+
+        // Assert
+        assertSame(secretTokenFactory, result);
+    }
+
+    @Test
+    void shouldThrowExceptionWhenAuthenticationTypeIsNull() {
+
+        // Arrange
+        AuthMethodType type = null;
+
+        // Act & Assert
+        assertThrows(
+                ClientDomainException.class,
+                () -> selector.getFactory(type)
+        );
     }
 }

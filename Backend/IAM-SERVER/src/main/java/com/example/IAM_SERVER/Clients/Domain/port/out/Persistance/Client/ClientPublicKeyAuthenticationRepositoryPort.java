@@ -1,6 +1,6 @@
 package com.example.IAM_SERVER.Clients.Domain.port.out.Persistance.Client;
 
-import com.example.IAM_SERVER.Clients.Domain.Model.ClientAggregate.ClientPublicKeyAuthentication;
+import com.example.IAM_SERVER.Clients.Domain.Model.Entity.ClientPublicKeyAuthentication;
 
 import java.util.Optional;
 import java.util.UUID;

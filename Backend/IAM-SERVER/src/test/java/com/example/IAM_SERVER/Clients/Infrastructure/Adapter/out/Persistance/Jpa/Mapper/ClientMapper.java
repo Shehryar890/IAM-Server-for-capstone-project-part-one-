@@ -1,35 +1,49 @@
 package com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.Mapper;
 
+import com.example.IAM_SERVER.Clients.Domain.Model.Entity.Client;
 import com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.Entities.ClientEntity;
-import com.example.IAM_SERVER.Clients.Domain.Model.ClientAggregate.Client;
 
-import org.springframework.stereotype.Component;
+import org.junit.jupiter.api.Test;
 
-@Component
-public class ClientMapper {
+import java.util.UUID;
 
-    public ClientEntity toEntity(Client client) {
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
 
-        ClientEntity entity = ClientEntity.create();
+class ClientMapperTest {
 
-        entity.setRealmId(client.getRealmId());
-        entity.setClientId(client.getClientId());
-        entity.setName(client.getName());
-        entity.setClientType(client.getClientType());
+    private final ClientMapper mapper = new ClientMapper();
 
-        return entity;
+    // -------------------------------------------------------
+    // TO ENTITY
+    // -------------------------------------------------------
+
+    @Test
+    void toEntity_shouldMapDomainFieldsToEntity_whenValidClientIsProvided() {
+
+        // Arrange
+        Client client = mock(Client.class);
+
+        UUID realmId = UUID.randomUUID();
+        String clientId = "streaming-platform";
+        String name = "Streaming Platform";
+
+        when(client.getRealmId()).thenReturn(realmId);
+        when(client.getClientId()).thenReturn(clientId);
+        when(client.getName()).thenReturn(name);
+
+        // Act
+        ClientEntity result = mapper.toEntity(client);
+
+        // Assert
+        assertNotNull(result);
+
+        assertEquals(realmId, result.getRealmId());
+        assertEquals(clientId, result.getClientId());
+        assertEquals(name, result.getName());
     }
 
-    public Client toDomain(ClientEntity entity) {
-
-        return Client.reconstitute(
-                entity.getId(),
-                entity.getRealmId(),
-                entity.getClientId(),
-                entity.getName(),
-                entity.getClientType(),
-                entity.getCreatedAt(),
-                entity.getUpdatedAt()
-        );
-    }
+    // -------------------------------------------------------
+    // TO DOMAIN
+    // -------------------------------------------------------
 }
