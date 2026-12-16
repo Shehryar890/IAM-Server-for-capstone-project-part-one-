@@ -1,6 +1,7 @@
 package com.example.IAM_SERVER.Clients.Domain.Model.ClientAggregate;
 
 import com.example.IAM_SERVER.Clients.Domain.Exceptions.InvalidPrivateClientAuthenticationException;
+import com.example.IAM_SERVER.Clients.Domain.Model.Entity.PrivateClientAuthentication;
 import org.junit.jupiter.api.Test;
 
 import java.time.Instant;

@@ -1,6 +1,8 @@
 package com.example.IAM_SERVER.Clients.Domain.Model.ClientAggregate;
 
 import com.example.IAM_SERVER.Clients.Domain.Exceptions.ClientDomainException;
+import com.example.IAM_SERVER.Clients.Domain.Model.Entity.Client;
+import com.example.IAM_SERVER.Clients.Domain.Model.Enum.ClientType;
 import org.junit.jupiter.api.Test;
 
 import java.time.Instant;
@@ -11,6 +13,8 @@ import static org.junit.jupiter.api.Assertions.*;
 class ClientTest {
 
     private final UUID realmId = UUID.randomUUID();
+
+
 
     private final ClientType clientType = ClientType.values()[0];
 

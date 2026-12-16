@@ -1,7 +1,6 @@
 package com.example.IAM_SERVER.Clients.Domain.port.out.Persistance.Client;
 
-import com.example.IAM_SERVER.Clients.Domain.Model.ClientAggregate.AuthMethodType;
-import com.example.IAM_SERVER.Clients.Domain.Model.ClientAggregate.PrivateClientAuthenticationMethod;
+import com.example.IAM_SERVER.Clients.Domain.Model.Enum.AuthMethodType;
 
 import java.util.Optional;
 import java.util.UUID;

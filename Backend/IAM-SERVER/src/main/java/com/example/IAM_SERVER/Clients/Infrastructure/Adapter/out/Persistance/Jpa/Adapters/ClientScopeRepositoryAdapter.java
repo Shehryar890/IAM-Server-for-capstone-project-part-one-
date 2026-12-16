@@ -1,7 +1,7 @@
 
 package com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.Adapters;
 
-import com.example.IAM_SERVER.Clients.Domain.Model.ClientAggregate.ClientScope;
+import com.example.IAM_SERVER.Clients.Domain.Model.Entity.ClientScope;
 import com.example.IAM_SERVER.Clients.Domain.port.out.Persistance.Client.ClientScopeRepositoryPort;
 import com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.Entities.ClientEntity;
 import com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.Entities.ClientScopeEntity;

@@ -1,17 +1,23 @@
 package com.example.IAM_SERVER.Clients.application.Services;
 
-import com.example.IAM_SERVER.Clients.Domain.Model.ClientAggregate.*;
-import com.example.IAM_SERVER.Clients.Domain.Model.OauthScope;
+import com.example.IAM_SERVER.Clients.Domain.Model.Entity.Client;
+import com.example.IAM_SERVER.Clients.Domain.Model.Entity.ClientRedirectUri;
+import com.example.IAM_SERVER.Clients.Domain.Model.Entity.ClientScope;
+import com.example.IAM_SERVER.Clients.Domain.Model.Entity.PrivateClientAuthentication;
+import com.example.IAM_SERVER.Clients.Domain.Model.Entity.OauthScope;
+import com.example.IAM_SERVER.Clients.Domain.Model.Enum.AuthMethodType;
+import com.example.IAM_SERVER.Clients.Domain.Model.Enum.ClientType;
 import com.example.IAM_SERVER.Clients.Domain.Model.valueobjects.RedirectUri;
 import com.example.IAM_SERVER.Clients.Domain.Exceptions.ClientDomainException;
 import com.example.IAM_SERVER.Clients.Domain.Exceptions.ClientResourceNotFoundException;
 import com.example.IAM_SERVER.Clients.Domain.port.in.web.CreateClientUseCase;
 import com.example.IAM_SERVER.Clients.Domain.port.out.Persistance.Client.*;
-import com.example.IAM_SERVER.Clients.application.Services.Factories.AuthMethodFactory;
-import com.example.IAM_SERVER.Clients.application.Services.Factories.AuthMethodFactorySelector;
-import com.example.IAM_SERVER.Clients.application.Services.Factories.ClientAuthenticationMethod;
-import com.example.IAM_SERVER.Clients.application.Services.AuthMethodPersitorFactory.AuthMethodPersister;
+import com.example.IAM_SERVER.Clients.application.Services.Factories.AuthMethodDomainFactory.AuthMethodFactory;
+import com.example.IAM_SERVER.Clients.application.Services.Factories.AuthMethodDomainFactory.AuthMethodFactorySelector;
+import com.example.IAM_SERVER.Clients.application.Services.Factories.AuthMethodDomainFactory.ClientAuthenticationMethod;
+import com.example.IAM_SERVER.Clients.application.Services.Factories.AuthMethodPersitorFactory.AuthMethodPersister;
 
+import com.example.IAM_SERVER.Clients.application.Services.Factories.AuthMethodPersitorFactory.AuthMethodPersisterSelector;
 import com.example.IAM_SERVER.Realm.Domain.Model.Realm;
 import com.example.IAM_SERVER.Realm.Domain.Port.Database.RealmDatabasePort;
 
@@ -51,7 +57,7 @@ public class CreateClientService implements CreateClientUseCase {
     private final AuthMethodFactorySelector authMethodFactorySelector;
 
     // Authentication persistence selection
-    private final com.example.IAM_SERVER.Clients.Infrastructure.Persistance.Jpa.AuthMethodPersitorFactory.AuthMethodPersisterSelector
+    private final AuthMethodPersisterSelector
             authMethodPersisterSelector;
 
 
@@ -68,6 +74,12 @@ public class CreateClientService implements CreateClientUseCase {
                                 "Requested realm does not exist."
                         )
                 );
+        if (!realm.isEnabled()) {
+            throw new ClientDomainException(
+                    "CLIENT_REALM_DISABLED",
+                    "Cannot create a client because the requested realm is disabled."
+            );
+        }
 
         // Keep your Realm enabled-state validation here.
         // If the realm is disabled, use ClientConflictException

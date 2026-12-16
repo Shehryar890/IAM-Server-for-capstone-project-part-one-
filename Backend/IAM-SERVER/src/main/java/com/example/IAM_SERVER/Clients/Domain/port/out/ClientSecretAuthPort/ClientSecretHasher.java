@@ -1,4 +1,4 @@
-package com.example.IAM_SERVER.Clients.Domain.Model;
+package com.example.IAM_SERVER.Clients.Domain.port.out.ClientSecretAuthPort;
 
 import com.example.IAM_SERVER.Clients.Domain.Model.valueobjects.SecretHash;
 

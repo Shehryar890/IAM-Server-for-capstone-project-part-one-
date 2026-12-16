@@ -1,6 +1,6 @@
 package com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.Mapper;
 
-import com.example.IAM_SERVER.Clients.Domain.Model.ClientAggregate.ClientScope;
+import com.example.IAM_SERVER.Clients.Domain.Model.Entity.ClientScope;
 import com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.Entities.ClientEntity;
 import com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.Entities.ClientScopeEntity;
 import com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.Entities.OauthScopeEntity;

@@ -1,8 +1,6 @@
-
 package com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.Adapters;
 
-import com.example.IAM_SERVER.Clients.Domain.Model.ClientAggregate.ClientPublicKeyAuthentication;
-import com.example.IAM_SERVER.Clients.Domain.port.out.Persistance.Client.ClientPublicKeyAuthenticationRepositoryPort;
+import com.example.IAM_SERVER.Clients.Domain.Model.Entity.ClientPublicKeyAuthentication;
 
 import com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.Entities.ClientPublicKeyAuthenticationEntity;
 import com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.Entities.ClientPublicKeySupportedAlgorithmEntity;
@@ -12,95 +10,649 @@ import com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa
 import com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.Mapper.ClientPublicKeyAuthenticationMapper;
 
 import jakarta.persistence.EntityManager;
-import jakarta.persistence.PersistenceContext;
 
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 
-import lombok.RequiredArgsConstructor;
-import org.springframework.stereotype.Repository;
-import org.springframework.transaction.annotation.Transactional;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.Optional;
 import java.util.UUID;
 
-@Repository
-@RequiredArgsConstructor
-public class ClientPublicKeyAuthenticationRepositoryAdapter
-        implements ClientPublicKeyAuthenticationRepositoryPort {
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
 
-    private final ClientPublicKeyAuthenticationJpaRepository jpaRepository;
-    private final ClientPublicKeyAuthenticationMapper mapper;
+@ExtendWith(MockitoExtension.class)
+class ClientPublicKeyAuthenticationRepositoryAdapterTest {
 
-    @PersistenceContext
+    @Mock
+    private ClientPublicKeyAuthenticationJpaRepository jpaRepository;
+
+    @Mock
+    private ClientPublicKeyAuthenticationMapper mapper;
+
+    @Mock
     private EntityManager entityManager;
 
-    @Override
-    @Transactional
-    public ClientPublicKeyAuthentication save(
-            ClientPublicKeyAuthentication authentication
-    ) {
+    private ClientPublicKeyAuthenticationRepositoryAdapter adapter;
 
-        PrivateClientAuthenticationEntity clientAuthentication =
-                entityManager.getReference(
-                        PrivateClientAuthenticationEntity.class,
-                        authentication.getClientAuthenticationId()
-                );
+    private UUID clientAuthenticationId;
+    private UUID supportedAlgorithmId;
 
-        ClientPublicKeySupportedAlgorithmEntity supportedAlgorithm =
-                entityManager.getReference(
-                        ClientPublicKeySupportedAlgorithmEntity.class,
-                        authentication.getSupportedAlgorithmId()
-                );
+    private ClientPublicKeyAuthentication authentication;
 
-        ClientPublicKeyAuthenticationEntity entity =
-                mapper.toEntity(
-                        authentication,
-                        clientAuthentication,
-                        supportedAlgorithm
-                );
+    private PrivateClientAuthenticationEntity clientAuthenticationEntity;
+    private ClientPublicKeySupportedAlgorithmEntity supportedAlgorithmEntity;
 
-        ClientPublicKeyAuthenticationEntity savedEntity =
-                jpaRepository.saveAndFlush(entity);
+    private ClientPublicKeyAuthenticationEntity authenticationEntity;
 
-        return mapper.toDomain(savedEntity);
+    private ClientPublicKeyAuthentication savedAuthentication;
+
+
+    @BeforeEach
+    void setUp() {
+
+        clientAuthenticationId = UUID.randomUUID();
+        supportedAlgorithmId = UUID.randomUUID();
+
+        authentication = mock(ClientPublicKeyAuthentication.class);
+
+        clientAuthenticationEntity = mock(PrivateClientAuthenticationEntity.class);
+        supportedAlgorithmEntity = mock(ClientPublicKeySupportedAlgorithmEntity.class);
+
+        authenticationEntity = mock(ClientPublicKeyAuthenticationEntity.class);
+
+        savedAuthentication = mock(ClientPublicKeyAuthentication.class);
+
+        adapter = new ClientPublicKeyAuthenticationRepositoryAdapter(
+                jpaRepository,
+                mapper
+        );
+
+        ReflectionTestUtils.setField(adapter, "entityManager", entityManager);
     }
 
-    @Override
-    @Transactional(readOnly = true)
-    public Optional<ClientPublicKeyAuthentication> findByClientAuthenticationId(
-            UUID clientAuthenticationId
-    ) {
-        return jpaRepository.findByClientAuthenticationId(clientAuthenticationId)
-                .map(mapper::toDomain);
+
+    private void stubAuthenticationIds() {
+
+        when(authentication.getClientAuthenticationId())
+                .thenReturn(clientAuthenticationId);
+
+        when(authentication.getSupportedAlgorithmId())
+                .thenReturn(supportedAlgorithmId);
     }
 
-    @Override
-    @Transactional(readOnly = true)
-    public Optional<ClientPublicKeyAuthentication> findByKeyId(String keyId) {
-        return jpaRepository.findByKeyId(keyId)
-                .map(mapper::toDomain);
-    }
 
-    @Override
-    @Transactional(readOnly = true)
-    public boolean existsByClientAuthenticationId(
-            UUID clientAuthenticationId
-    ) {
-        return jpaRepository.existsByClientAuthenticationId(
+    // ---------------------------------------------------------
+    // SAVE
+    // ---------------------------------------------------------
+
+    @Test
+    void save_shouldReturnSavedDomainObject_whenPersistenceSucceeds() {
+
+        // Arrange
+
+        stubAuthenticationIds();
+
+        when(entityManager.getReference(
+                PrivateClientAuthenticationEntity.class,
+                clientAuthenticationId
+        )).thenReturn(clientAuthenticationEntity);
+
+        when(entityManager.getReference(
+                ClientPublicKeySupportedAlgorithmEntity.class,
+                supportedAlgorithmId
+        )).thenReturn(supportedAlgorithmEntity);
+
+        when(mapper.toEntity(
+                authentication,
+                clientAuthenticationEntity,
+                supportedAlgorithmEntity
+        )).thenReturn(authenticationEntity);
+
+        when(jpaRepository.saveAndFlush(authenticationEntity))
+                .thenReturn(authenticationEntity);
+
+        when(mapper.toDomain(authenticationEntity))
+                .thenReturn(savedAuthentication);
+
+
+        // Act
+
+        ClientPublicKeyAuthentication result = adapter.save(authentication);
+
+
+        // Assert
+
+        assertSame(savedAuthentication, result);
+
+        verify(entityManager).getReference(
+                PrivateClientAuthenticationEntity.class,
                 clientAuthenticationId
         );
+
+        verify(entityManager).getReference(
+                ClientPublicKeySupportedAlgorithmEntity.class,
+                supportedAlgorithmId
+        );
+
+        verify(mapper).toEntity(
+                authentication,
+                clientAuthenticationEntity,
+                supportedAlgorithmEntity
+        );
+
+        verify(jpaRepository).saveAndFlush(authenticationEntity);
+
+        verify(mapper).toDomain(authenticationEntity);
     }
 
-    @Override
-    @Transactional(readOnly = true)
-    public boolean existsByKeyId(String keyId) {
-        return jpaRepository.existsByKeyId(keyId);
+
+    @Test
+    void save_shouldPropagateException_whenClientAuthenticationReferenceFails() {
+
+        // Arrange
+
+        when(authentication.getClientAuthenticationId())
+                .thenReturn(clientAuthenticationId);
+
+        RuntimeException exception = new RuntimeException("Entity reference failure");
+
+        when(entityManager.getReference(
+                PrivateClientAuthenticationEntity.class,
+                clientAuthenticationId
+        )).thenThrow(exception);
+
+
+        // Act & Assert
+
+        RuntimeException thrown = assertThrows(
+                RuntimeException.class,
+                () -> adapter.save(authentication)
+        );
+
+        assertSame(exception, thrown);
+
+        verify(entityManager, never()).getReference(
+                ClientPublicKeySupportedAlgorithmEntity.class,
+                supportedAlgorithmId
+        );
+
+        verifyNoInteractions(mapper, jpaRepository);
     }
 
-    @Override
-    @Transactional
-    public void deleteByClientAuthenticationId(
-            UUID clientAuthenticationId
-    ) {
-        jpaRepository.deleteByClientAuthenticationId(clientAuthenticationId);
+
+    @Test
+    void save_shouldPropagateException_whenAlgorithmReferenceFails() {
+
+        // Arrange
+
+        stubAuthenticationIds();
+
+        when(entityManager.getReference(
+                PrivateClientAuthenticationEntity.class,
+                clientAuthenticationId
+        )).thenReturn(clientAuthenticationEntity);
+
+        RuntimeException exception = new RuntimeException("Algorithm reference failure");
+
+        when(entityManager.getReference(
+                ClientPublicKeySupportedAlgorithmEntity.class,
+                supportedAlgorithmId
+        )).thenThrow(exception);
+
+
+        // Act & Assert
+
+        RuntimeException thrown = assertThrows(
+                RuntimeException.class,
+                () -> adapter.save(authentication)
+        );
+
+        assertSame(exception, thrown);
+
+        verifyNoInteractions(mapper, jpaRepository);
     }
+
+
+    @Test
+    void save_shouldPropagateException_whenDomainToEntityMappingFails() {
+
+        // Arrange
+
+        stubAuthenticationIds();
+
+        when(entityManager.getReference(
+                PrivateClientAuthenticationEntity.class,
+                clientAuthenticationId
+        )).thenReturn(clientAuthenticationEntity);
+
+        when(entityManager.getReference(
+                ClientPublicKeySupportedAlgorithmEntity.class,
+                supportedAlgorithmId
+        )).thenReturn(supportedAlgorithmEntity);
+
+        RuntimeException exception = new RuntimeException("Mapping failure");
+
+        when(mapper.toEntity(
+                authentication,
+                clientAuthenticationEntity,
+                supportedAlgorithmEntity
+        )).thenThrow(exception);
+
+
+        // Act & Assert
+
+        RuntimeException thrown = assertThrows(
+                RuntimeException.class,
+                () -> adapter.save(authentication)
+        );
+
+        assertSame(exception, thrown);
+
+        verifyNoInteractions(jpaRepository);
+    }
+
+
+    @Test
+    void save_shouldPropagateException_whenDatabaseSaveFails() {
+
+        // Arrange
+
+        stubAuthenticationIds();
+
+        when(entityManager.getReference(
+                PrivateClientAuthenticationEntity.class,
+                clientAuthenticationId
+        )).thenReturn(clientAuthenticationEntity);
+
+        when(entityManager.getReference(
+                ClientPublicKeySupportedAlgorithmEntity.class,
+                supportedAlgorithmId
+        )).thenReturn(supportedAlgorithmEntity);
+
+        when(mapper.toEntity(
+                authentication,
+                clientAuthenticationEntity,
+                supportedAlgorithmEntity
+        )).thenReturn(authenticationEntity);
+
+        RuntimeException exception = new RuntimeException("Database failure");
+
+        when(jpaRepository.saveAndFlush(authenticationEntity))
+                .thenThrow(exception);
+
+
+        // Act & Assert
+
+        RuntimeException thrown = assertThrows(
+                RuntimeException.class,
+                () -> adapter.save(authentication)
+        );
+
+        assertSame(exception, thrown);
+
+        verify(mapper, never()).toDomain(any());
+    }
+
+
+    @Test
+    void save_shouldPropagateException_whenEntityToDomainMappingFails() {
+
+        // Arrange
+
+        stubAuthenticationIds();
+
+        when(entityManager.getReference(
+                PrivateClientAuthenticationEntity.class,
+                clientAuthenticationId
+        )).thenReturn(clientAuthenticationEntity);
+
+        when(entityManager.getReference(
+                ClientPublicKeySupportedAlgorithmEntity.class,
+                supportedAlgorithmId
+        )).thenReturn(supportedAlgorithmEntity);
+
+        when(mapper.toEntity(
+                authentication,
+                clientAuthenticationEntity,
+                supportedAlgorithmEntity
+        )).thenReturn(authenticationEntity);
+
+        when(jpaRepository.saveAndFlush(authenticationEntity))
+                .thenReturn(authenticationEntity);
+
+        RuntimeException exception = new RuntimeException("Domain mapping failure");
+
+        when(mapper.toDomain(authenticationEntity))
+                .thenThrow(exception);
+
+
+        // Act & Assert
+
+        RuntimeException thrown = assertThrows(
+                RuntimeException.class,
+                () -> adapter.save(authentication)
+        );
+
+        assertSame(exception, thrown);
+
+        verify(jpaRepository).saveAndFlush(authenticationEntity);
+    }
+
+
+    // ---------------------------------------------------------
+    // FIND BY CLIENT AUTHENTICATION ID
+    // ---------------------------------------------------------
+
+    @Test
+    void findByClientAuthenticationId_shouldReturnMappedObject_whenFound() {
+
+        // Arrange
+
+        when(jpaRepository.findByClientAuthenticationId(clientAuthenticationId))
+                .thenReturn(Optional.of(authenticationEntity));
+
+        when(mapper.toDomain(authenticationEntity))
+                .thenReturn(savedAuthentication);
+
+
+        // Act
+
+        Optional<ClientPublicKeyAuthentication> result =
+                adapter.findByClientAuthenticationId(clientAuthenticationId);
+
+
+        // Assert
+
+        assertTrue(result.isPresent());
+        assertSame(savedAuthentication, result.get());
+
+        verify(jpaRepository).findByClientAuthenticationId(clientAuthenticationId);
+        verify(mapper).toDomain(authenticationEntity);
+    }
+
+
+    @Test
+    void findByClientAuthenticationId_shouldReturnEmpty_whenNotFound() {
+
+        // Arrange
+
+        when(jpaRepository.findByClientAuthenticationId(clientAuthenticationId))
+                .thenReturn(Optional.empty());
+
+
+        // Act
+
+        Optional<ClientPublicKeyAuthentication> result =
+                adapter.findByClientAuthenticationId(clientAuthenticationId);
+
+
+        // Assert
+
+        assertTrue(result.isEmpty());
+
+        verify(jpaRepository).findByClientAuthenticationId(clientAuthenticationId);
+        verifyNoInteractions(mapper);
+    }
+
+
+    @Test
+    void findByClientAuthenticationId_shouldPropagateException_whenMappingFails() {
+
+        // Arrange
+
+        when(jpaRepository.findByClientAuthenticationId(clientAuthenticationId))
+                .thenReturn(Optional.of(authenticationEntity));
+
+        RuntimeException exception = new RuntimeException("Mapping failure");
+
+        when(mapper.toDomain(authenticationEntity))
+                .thenThrow(exception);
+
+
+        // Act & Assert
+
+        RuntimeException thrown = assertThrows(
+                RuntimeException.class,
+                () -> adapter.findByClientAuthenticationId(clientAuthenticationId)
+        );
+
+        assertSame(exception, thrown);
+    }
+
+
+    // ---------------------------------------------------------
+    // FIND BY KEY ID
+    // ---------------------------------------------------------
+
+    @Test
+    void findByKeyId_shouldReturnMappedObject_whenFound() {
+
+        // Arrange
+
+        String keyId = "key-123";
+
+        when(jpaRepository.findByKeyId(keyId))
+                .thenReturn(Optional.of(authenticationEntity));
+
+        when(mapper.toDomain(authenticationEntity))
+                .thenReturn(savedAuthentication);
+
+
+        // Act
+
+        Optional<ClientPublicKeyAuthentication> result =
+                adapter.findByKeyId(keyId);
+
+
+        // Assert
+
+        assertTrue(result.isPresent());
+        assertSame(savedAuthentication, result.get());
+
+        verify(jpaRepository).findByKeyId(keyId);
+        verify(mapper).toDomain(authenticationEntity);
+    }
+
+
+    @Test
+    void findByKeyId_shouldReturnEmpty_whenNotFound() {
+
+        // Arrange
+
+        String keyId = "missing-key";
+
+        when(jpaRepository.findByKeyId(keyId))
+                .thenReturn(Optional.empty());
+
+
+        // Act
+
+        Optional<ClientPublicKeyAuthentication> result =
+                adapter.findByKeyId(keyId);
+
+
+        // Assert
+
+        assertTrue(result.isEmpty());
+
+        verify(jpaRepository).findByKeyId(keyId);
+        verifyNoInteractions(mapper);
+    }
+
+
+    @Test
+    void findByKeyId_shouldPropagateException_whenMappingFails() {
+
+        // Arrange
+
+        String keyId = "key-123";
+
+        when(jpaRepository.findByKeyId(keyId))
+                .thenReturn(Optional.of(authenticationEntity));
+
+        RuntimeException exception = new RuntimeException("Mapping failure");
+
+        when(mapper.toDomain(authenticationEntity))
+                .thenThrow(exception);
+
+
+        // Act & Assert
+
+        RuntimeException thrown = assertThrows(
+                RuntimeException.class,
+                () -> adapter.findByKeyId(keyId)
+        );
+
+        assertSame(exception, thrown);
+    }
+
+
+    // ---------------------------------------------------------
+    // EXISTS BY CLIENT AUTHENTICATION ID
+    // ---------------------------------------------------------
+
+    @Test
+    void existsByClientAuthenticationId_shouldReturnTrue_whenExists() {
+
+        // Arrange
+
+        when(jpaRepository.existsByClientAuthenticationId(clientAuthenticationId))
+                .thenReturn(true);
+
+
+        // Act
+
+        boolean result = adapter.existsByClientAuthenticationId(clientAuthenticationId);
+
+
+        // Assert
+
+        assertTrue(result);
+
+        verify(jpaRepository).existsByClientAuthenticationId(clientAuthenticationId);
+    }
+
+
+    @Test
+    void existsByClientAuthenticationId_shouldReturnFalse_whenNotExists() {
+
+        // Arrange
+
+        when(jpaRepository.existsByClientAuthenticationId(clientAuthenticationId))
+                .thenReturn(false);
+
+
+        // Act
+
+        boolean result = adapter.existsByClientAuthenticationId(clientAuthenticationId);
+
+
+        // Assert
+
+        assertFalse(result);
+
+        verify(jpaRepository).existsByClientAuthenticationId(clientAuthenticationId);
+    }
+
+
+    // ---------------------------------------------------------
+    // EXISTS BY KEY ID
+    // ---------------------------------------------------------
+
+    @Test
+    void existsByKeyId_shouldReturnTrue_whenExists() {
+
+        // Arrange
+
+        String keyId = "key-123";
+
+        when(jpaRepository.existsByKeyId(keyId))
+                .thenReturn(true);
+
+
+        // Act
+
+        boolean result = adapter.existsByKeyId(keyId);
+
+
+        // Assert
+
+        assertTrue(result);
+
+        verify(jpaRepository).existsByKeyId(keyId);
+    }
+
+
+    @Test
+    void existsByKeyId_shouldReturnFalse_whenNotExists() {
+
+        // Arrange
+
+        String keyId = "missing-key";
+
+        when(jpaRepository.existsByKeyId(keyId))
+                .thenReturn(false);
+
+
+        // Act
+
+        boolean result = adapter.existsByKeyId(keyId);
+
+
+        // Assert
+
+        assertFalse(result);
+
+        verify(jpaRepository).existsByKeyId(keyId);
+    }
+
+
+    // ---------------------------------------------------------
+    // DELETE BY CLIENT AUTHENTICATION ID
+    // ---------------------------------------------------------
+
+    @Test
+    void deleteByClientAuthenticationId_shouldDelegateDeletion() {
+
+        // Act
+
+        assertDoesNotThrow(
+                () -> adapter.deleteByClientAuthenticationId(clientAuthenticationId)
+        );
+
+
+        // Assert
+
+        verify(jpaRepository)
+                .deleteByClientAuthenticationId(clientAuthenticationId);
+    }
+
+
+    @Test
+    void deleteByClientAuthenticationId_shouldPropagateException_whenDeletionFails() {
+
+        // Arrange
+
+        RuntimeException exception = new RuntimeException("Deletion failure");
+
+        when(jpaRepository.deleteByClientAuthenticationId(clientAuthenticationId))
+                .thenThrow(exception);
+
+
+        // Act & Assert
+
+        RuntimeException thrown = assertThrows(
+                RuntimeException.class,
+                () -> adapter.deleteByClientAuthenticationId(clientAuthenticationId)
+        );
+
+        assertSame(exception, thrown);
+    }
+
 }

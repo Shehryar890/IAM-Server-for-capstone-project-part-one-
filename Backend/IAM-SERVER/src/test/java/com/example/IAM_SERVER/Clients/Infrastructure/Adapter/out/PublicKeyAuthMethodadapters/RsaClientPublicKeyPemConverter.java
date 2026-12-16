@@ -1,17 +1,23 @@
 package com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.PublicKeyAuthMethodadapters;
 
 import com.example.IAM_SERVER.Clients.Domain.Exceptions.ClientDomainException;
-import com.example.IAM_SERVER.Clients.Domain.port.out.ClientPublicKeyAuthMethodPorts.ClientPublicKeyPemConverter;
-import org.springframework.stereotype.Component;
 
-import java.security.KeyFactory;
+import org.junit.jupiter.api.Test;
+
+import java.nio.charset.StandardCharsets;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
 import java.security.PublicKey;
 import java.security.spec.X509EncodedKeySpec;
+import java.security.KeyFactory;
 import java.util.Base64;
 
-@Component
-public final class RsaClientPublicKeyPemConverter
-        implements ClientPublicKeyPemConverter {
+import static org.junit.jupiter.api.Assertions.*;
+
+class RsaClientPublicKeyPemConverterTest {
+
+    private final RsaClientPublicKeyPemConverter converter =
+            new RsaClientPublicKeyPemConverter();
 
     private static final String PEM_HEADER =
             "-----BEGIN PUBLIC KEY-----";
@@ -19,90 +25,346 @@ public final class RsaClientPublicKeyPemConverter
     private static final String PEM_FOOTER =
             "-----END PUBLIC KEY-----";
 
-    private static final int MAXIMUM_PEM_LENGTH = 16_384;
 
-    @Override
-    public PublicKey decode(String pem) {
+    // -------------------------------------------------------
+    // DECODE
+    // -------------------------------------------------------
 
-        if (pem == null || pem.isBlank()) {
-            throw new ClientDomainException(
-                    "EMPTY_PUBLIC_KEY_PEM",
-                    "Public key PEM cannot be empty."
-            );
-        }
+    @Test
+    void decode_shouldReturnRsaPublicKey_whenValidPemIsProvided()
+            throws Exception {
 
-        if (pem.length() > MAXIMUM_PEM_LENGTH) {
-            throw new ClientDomainException(
-                    "PUBLIC_KEY_PEM_TOO_LARGE",
-                    "Public key PEM exceeds the maximum allowed size."
-            );
-        }
+        // Arrange
+        PublicKey originalKey = generateRsaKeyPair().getPublic();
 
-        String normalizedPem = pem.trim();
+        String pem = converter.encode(originalKey);
 
-        if (!normalizedPem.startsWith(PEM_HEADER)
-                || !normalizedPem.endsWith(PEM_FOOTER)) {
+        // Act
+        PublicKey result = converter.decode(pem);
 
-            throw new ClientDomainException(
-                    "INVALID_PUBLIC_KEY_PEM_STRUCTURE",
-                    "Invalid public key PEM structure."
-            );
-        }
+        // Assert
+        assertNotNull(result);
+        assertEquals("RSA", result.getAlgorithm());
 
-        String base64Content = normalizedPem
-                .substring(
-                        PEM_HEADER.length(),
-                        normalizedPem.length() - PEM_FOOTER.length()
-                )
-                .replaceAll("\\s", "");
-
-        if (base64Content.isEmpty()) {
-            throw new ClientDomainException(
-                    "EMPTY_PUBLIC_KEY_PEM_CONTENT",
-                    "Public key PEM contains no key data."
-            );
-        }
-
-        try {
-
-            byte[] decodedBytes =
-                    Base64.getDecoder().decode(base64Content);
-
-            X509EncodedKeySpec keySpec =
-                    new X509EncodedKeySpec(decodedBytes);
-
-            KeyFactory keyFactory = KeyFactory.getInstance("RSA");
-
-            return keyFactory.generatePublic(keySpec);
-
-        } catch (Exception exception) {
-
-            throw new ClientDomainException(
-                    "INVALID_RSA_PUBLIC_KEY_PEM",
-                    "Invalid RSA public key PEM."
-            );
-        }
+        assertArrayEquals(
+                originalKey.getEncoded(),
+                result.getEncoded()
+        );
     }
 
-    @Override
-    public String encode(PublicKey publicKey) {
 
-        if (publicKey == null
-                || !"RSA".equalsIgnoreCase(publicKey.getAlgorithm())) {
+    @Test
+    void decode_shouldSuccessfullyDecode_whenPemContainsSurroundingWhitespace()
+            throws Exception {
 
-            throw new ClientDomainException(
-                    "INVALID_RSA_PUBLIC_KEY",
-                    "A valid RSA public key is required."
-            );
+        // Arrange
+        PublicKey originalKey = generateRsaKeyPair().getPublic();
+
+        String pem = converter.encode(originalKey);
+
+        String modifiedPem = "  \n" + pem + "\n  ";
+
+        // Act
+        PublicKey result = converter.decode(modifiedPem);
+
+        // Assert
+        assertNotNull(result);
+
+        assertArrayEquals(
+                originalKey.getEncoded(),
+                result.getEncoded()
+        );
+    }
+
+
+    @Test
+    void decode_shouldSuccessfullyDecode_whenBase64ContainsLineBreaks()
+            throws Exception {
+
+        // Arrange
+        PublicKey originalKey = generateRsaKeyPair().getPublic();
+
+        String pem = converter.encode(originalKey);
+
+        // Act
+        PublicKey result = converter.decode(pem);
+
+        // Assert
+        assertNotNull(result);
+
+        assertArrayEquals(
+                originalKey.getEncoded(),
+                result.getEncoded()
+        );
+    }
+
+
+    @Test
+    void decode_shouldThrowClientDomainException_whenPemIsNull() {
+
+        // Arrange
+        String pem = null;
+
+        // Act & Assert
+        assertThrows(
+                ClientDomainException.class,
+                () -> converter.decode(pem)
+        );
+    }
+
+
+    @Test
+    void decode_shouldThrowClientDomainException_whenPemIsEmpty() {
+
+        // Arrange
+        String pem = "";
+
+        // Act & Assert
+        assertThrows(
+                ClientDomainException.class,
+                () -> converter.decode(pem)
+        );
+    }
+
+
+    @Test
+    void decode_shouldThrowClientDomainException_whenPemIsBlank() {
+
+        // Arrange
+        String pem = "   \n\t ";
+
+        // Act & Assert
+        assertThrows(
+                ClientDomainException.class,
+                () -> converter.decode(pem)
+        );
+    }
+
+
+    @Test
+    void decode_shouldThrowClientDomainException_whenPemExceedsMaximumLength() {
+
+        // Arrange
+        String pem = "A".repeat(16_385);
+
+        // Act & Assert
+        assertThrows(
+                ClientDomainException.class,
+                () -> converter.decode(pem)
+        );
+    }
+
+
+    @Test
+    void decode_shouldThrowClientDomainException_whenPemHeaderIsMissing() {
+
+        // Arrange
+        String pem =
+                "INVALID HEADER\n" +
+                        "YWJjZGVm\n" +
+                        PEM_FOOTER;
+
+        // Act & Assert
+        assertThrows(
+                ClientDomainException.class,
+                () -> converter.decode(pem)
+        );
+    }
+
+
+    @Test
+    void decode_shouldThrowClientDomainException_whenPemFooterIsMissing() {
+
+        // Arrange
+        String pem =
+                PEM_HEADER + "\n" +
+                        "YWJjZGVm";
+
+        // Act & Assert
+        assertThrows(
+                ClientDomainException.class,
+                () -> converter.decode(pem)
+        );
+    }
+
+
+    @Test
+    void decode_shouldThrowClientDomainException_whenBase64ContentIsEmpty() {
+
+        // Arrange
+        String pem =
+                PEM_HEADER + "\n" +
+                        PEM_FOOTER;
+
+        // Act & Assert
+        assertThrows(
+                ClientDomainException.class,
+                () -> converter.decode(pem)
+        );
+    }
+
+
+    @Test
+    void decode_shouldThrowClientDomainException_whenBase64ContentIsInvalid() {
+
+        // Arrange
+        String pem =
+                PEM_HEADER + "\n" +
+                        "INVALID@BASE64!!!" + "\n" +
+                        PEM_FOOTER;
+
+        // Act & Assert
+        assertThrows(
+                ClientDomainException.class,
+                () -> converter.decode(pem)
+        );
+    }
+
+
+    @Test
+    void decode_shouldThrowClientDomainException_whenDecodedBytesAreNotValidRsaKey()
+            throws Exception {
+
+        // Arrange
+        byte[] invalidKeyBytes =
+                "This is not an RSA public key"
+                        .getBytes(StandardCharsets.UTF_8);
+
+        String invalidBase64 =
+                Base64.getEncoder().encodeToString(invalidKeyBytes);
+
+        String pem =
+                PEM_HEADER + "\n" +
+                        invalidBase64 + "\n" +
+                        PEM_FOOTER;
+
+        // Act & Assert
+        assertThrows(
+                ClientDomainException.class,
+                () -> converter.decode(pem)
+        );
+    }
+
+
+    // -------------------------------------------------------
+    // ENCODE
+    // -------------------------------------------------------
+
+    @Test
+    void encode_shouldReturnValidPem_whenRsaPublicKeyIsProvided()
+            throws Exception {
+
+        // Arrange
+        PublicKey publicKey = generateRsaKeyPair().getPublic();
+
+        // Act
+        String result = converter.encode(publicKey);
+
+        // Assert
+        assertNotNull(result);
+
+        assertTrue(result.startsWith(PEM_HEADER + "\n"));
+        assertTrue(result.endsWith("\n" + PEM_FOOTER));
+
+        assertTrue(result.contains(PEM_HEADER));
+        assertTrue(result.contains(PEM_FOOTER));
+    }
+
+
+    @Test
+    void encode_shouldThrowClientDomainException_whenPublicKeyIsNull() {
+
+        // Arrange
+        PublicKey publicKey = null;
+
+        // Act & Assert
+        assertThrows(
+                ClientDomainException.class,
+                () -> converter.encode(publicKey)
+        );
+    }
+
+
+    @Test
+    void encode_shouldThrowClientDomainException_whenPublicKeyIsNotRsa()
+            throws Exception {
+
+        // Arrange
+        KeyPairGenerator generator =
+                KeyPairGenerator.getInstance("EC");
+
+        generator.initialize(256);
+
+        PublicKey publicKey =
+                generator.generateKeyPair().getPublic();
+
+        // Act & Assert
+        assertThrows(
+                ClientDomainException.class,
+                () -> converter.encode(publicKey)
+        );
+    }
+
+
+    @Test
+    void encode_shouldWrapBase64LinesAt64Characters_whenRsaKeyIsProvided()
+            throws Exception {
+
+        // Arrange
+        PublicKey publicKey = generateRsaKeyPair().getPublic();
+
+        // Act
+        String result = converter.encode(publicKey);
+
+        // Assert
+        String base64Content = result
+                .replace(PEM_HEADER, "")
+                .replace(PEM_FOOTER, "")
+                .trim();
+
+        String[] lines = base64Content.split("\n");
+
+        for (int i = 0; i < lines.length - 1; i++) {
+            assertEquals(64, lines[i].length());
         }
 
-        String base64 = Base64.getMimeEncoder(
-                64,
-                new byte[]{'\n'}
-        ).encodeToString(publicKey.getEncoded());
+        assertTrue(lines[lines.length - 1].length() <= 64);
+    }
 
-        return PEM_HEADER + "\n"
-                + base64 + "\n"
-                + PEM_FOOTER;
+
+    @Test
+    void encodeAndDecode_shouldRecoverOriginalPublicKey_whenValidRsaKeyIsProvided()
+            throws Exception {
+
+        // Arrange
+        PublicKey originalKey = generateRsaKeyPair().getPublic();
+
+        // Act
+        String encodedPem = converter.encode(originalKey);
+
+        PublicKey decodedKey = converter.decode(encodedPem);
+
+        // Assert
+        assertNotNull(decodedKey);
+
+        assertArrayEquals(
+                originalKey.getEncoded(),
+                decodedKey.getEncoded()
+        );
+    }
+
+
+    // -------------------------------------------------------
+    // TEST HELPERS
+    // -------------------------------------------------------
+
+    private KeyPair generateRsaKeyPair() throws Exception {
+
+        KeyPairGenerator generator =
+                KeyPairGenerator.getInstance("RSA");
+
+        generator.initialize(2048);
+
+        return generator.generateKeyPair();
     }
 }

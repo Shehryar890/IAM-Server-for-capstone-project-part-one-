@@ -1,7 +1,7 @@
 
 package com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.Mapper;
 
-import com.example.IAM_SERVER.Clients.Domain.Model.SecretTokenAuthMethod;
+import com.example.IAM_SERVER.Clients.Domain.Model.Entity.SecretTokenAuthMethod;
 import com.example.IAM_SERVER.Clients.Domain.Model.valueobjects.SecretHash;
 import com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.Entities.SecretTokenAuthMethodEntity;
 import com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.Entities.PrivateClientAuthenticationEntity;

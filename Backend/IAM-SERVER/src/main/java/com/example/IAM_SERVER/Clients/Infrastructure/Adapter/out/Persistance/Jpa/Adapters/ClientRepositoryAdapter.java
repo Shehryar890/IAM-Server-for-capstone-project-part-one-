@@ -2,7 +2,7 @@
 package com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.Adapters;
 
 import com.example.IAM_SERVER.Clients.Domain.port.out.Persistance.Client.ClientRepositoryPort;
-import com.example.IAM_SERVER.Clients.Domain.Model.ClientAggregate.Client;
+import com.example.IAM_SERVER.Clients.Domain.Model.Entity.Client;
 
 import com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.Entities.ClientEntity;
 import com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.JpaRepository.ClientJpaRepository;

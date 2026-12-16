@@ -1,7 +1,7 @@
 
 package com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.Adapters;
 
-import com.example.IAM_SERVER.Clients.Domain.Model.ClientAggregate.ClientPublicKeyAuthentication;
+import com.example.IAM_SERVER.Clients.Domain.Model.Entity.ClientPublicKeyAuthentication;
 import com.example.IAM_SERVER.Clients.Domain.port.out.Persistance.Client.ClientPublicKeyAuthenticationRepositoryPort;
 
 import com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.Entities.ClientPublicKeyAuthenticationEntity;
@@ -14,8 +14,8 @@ import com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
 
-import lombok.RequiredArgsConstructor;
 
+import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 
