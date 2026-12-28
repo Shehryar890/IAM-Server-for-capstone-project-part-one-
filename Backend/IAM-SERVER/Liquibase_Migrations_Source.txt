@@ -1,0 +1,887 @@
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\resources\db\changelog\Client\Client-001-createtable.sql
+==================================================
+
+--liquibase formatted sql
+
+--changeset iam:create-client
+
+CREATE TABLE Client
+(
+    id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    realm_id    UUID NOT NULL,
+    client_id   VARCHAR(100) NOT NULL,
+    name        VARCHAR(150) NOT NULL,
+    client_type VARCHAR(20) NOT NULL,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at  TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT fk_client_realm
+        FOREIGN KEY (realm_id)
+        REFERENCES realm(realm_id)
+        ON DELETE CASCADE,
+
+    CONSTRAINT uq_client_realm_client_id
+        UNIQUE (realm_id, client_id),
+
+    CONSTRAINT chk_client_type
+        CHECK (client_type IN ('PUBLIC', 'PRIVATE')),
+
+    CONSTRAINT chk_client_id_not_blank
+        CHECK (LENGTH(TRIM(client_id)) > 0),
+
+    CONSTRAINT chk_client_name_not_blank
+        CHECK (LENGTH(TRIM(name)) > 0)
+);
+
+CREATE TRIGGER trg_client_updated_at
+BEFORE UPDATE ON Client
+FOR EACH ROW
+EXECUTE FUNCTION set_updated_at();
+
+--rollback DROP TRIGGER trg_client_updated_at ON Client;
+--rollback DROP TABLE Client;
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\resources\db\changelog\Client\ClientTABLE-master.yaml
+==================================================
+databaseChangeLog:
+
+  - include:
+      file: db/changelog/Client/Client-001-createtable.sql
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\resources\db\changelog\ClientAuthMethods\ClientAuthMethods-001-createtable.sql
+==================================================
+
+--liquibase formatted sql
+
+--changeset iam:004-create-private-client-authentication-method
+
+CREATE TABLE privateclient_authentication_method
+(
+    id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    code        VARCHAR(100) NOT NULL,
+    description VARCHAR(255) NOT NULL,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at  TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT uk_oauth_client_auth_method_code
+        UNIQUE (code)
+);
+
+CREATE TRIGGER trg_privateclient_authentication_method_updated_at
+BEFORE UPDATE ON privateclient_authentication_method
+FOR EACH ROW
+EXECUTE FUNCTION set_updated_at();
+
+--changeset iam:005-insert-default-private-client-authentication-methods
+
+INSERT INTO privateclient_authentication_method
+    (id, code, description)
+VALUES
+    (
+        gen_random_uuid(),
+        'client_secret_basic',
+        'Client authenticates using HTTP Basic authentication with a client secret'
+    ),
+    (
+        gen_random_uuid(),
+        'private_key_jwt',
+        'Client authenticates using a JWT assertion signed with its private key'
+    ),
+    (
+        gen_random_uuid(),
+        'tls_client_auth',
+        'Client authenticates using mutual TLS client certificate authentication'
+    );
+
+--rollback DELETE FROM privateclient_authentication_method;
+--rollback DROP TRIGGER trg_privateclient_authentication_method_updated_at ON privateclient_authentication_method;
+--rollback DROP TABLE privateclient_authentication_method;
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\resources\db\changelog\ClientAuthMethods\ClientAuthMethods-master.yaml
+==================================================
+databaseChangeLog:
+  - include:
+      file: db/changelog/ClientAuthMethods/ClientAuthMethods-001-createtable.sql
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\resources\db\changelog\ClientPermissions\ClientPermissionstable-001-createtable.sql
+==================================================
+--liquibase formatted sql
+
+--changeset iam:create-client-permission
+
+CREATE TABLE Client_Permission
+(
+    id            UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    client_id     UUID NOT NULL,
+    permission_id UUID NOT NULL,
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT fk_client_permission_client
+        FOREIGN KEY (client_id)
+        REFERENCES Client(id)
+        ON DELETE CASCADE,
+        CONSTRAINT fk_client_permission_permission
+        FOREIGN KEY (permission_id)
+        REFERENCES Identity_Permission(id),
+    CONSTRAINT uq_client_permission
+        UNIQUE (client_id, permission_id)
+);
+
+--rollback DROP TABLE Client_Permission;
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\resources\db\changelog\ClientPermissions\ClientPermissionstable-master.yaml
+==================================================
+databaseChangeLog:
+
+  - include:
+      file: db/changelog/ClientPermissions/ClientPermissionstable-001-createtable.sql
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\resources\db\changelog\Clientpublickey_supported_algorithams\Clientpublickey_supported_algorithams-001-createTable.sql
+==================================================
+
+--liquibase formatted sql
+
+--changeset iam:007-create-client-public-key-supported-algorithms
+
+CREATE TABLE client_public_key_supported_algorithms
+(
+    id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    code        VARCHAR(20) NOT NULL,
+    description VARCHAR(255) NOT NULL,
+    created_at   TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT uq_oauth_supported_client_key_algorithm_code
+        UNIQUE (code)
+);
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\resources\db\changelog\Clientpublickey_supported_algorithams\Clientpublickey_supported_algorithams-002-Insertdata.sql
+==================================================
+--liquibase formatted sql
+
+--changeset iam:008-insert-client-public-key-supported-algorithms
+
+INSERT INTO client_public_key_supported_algorithms
+    (code, description)
+VALUES
+    ('RS256', 'RSA PKCS1 v1.5 signature with SHA-256'),
+    ('RS384', 'RSA PKCS1 v1.5 signature with SHA-384'),
+    ('RS512', 'RSA PKCS1 v1.5 signature with SHA-512'),
+    ('PS256', 'RSA-PSS signature with SHA-256'),
+    ('PS384', 'RSA-PSS signature with SHA-384'),
+    ('PS512', 'RSA-PSS signature with SHA-512');
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\resources\db\changelog\Clientpublickey_supported_algorithams\Clientpublickey_supported_algorithams-master.yaml
+==================================================
+databaseChangeLog:
+
+  - include:
+      file: db/changelog/Clientpublickey_supported_algorithams/Clientpublickey_supported_algorithams-001-createTable.sql
+  - include:
+      file: db/changelog/Clientpublickey_supported_algorithams/Clientpublickey_supported_algorithams-002-Insertdata.sql
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\resources\db\changelog\ClientRedirectUri\ClientRedirectUriTable-001-createtable.sql
+==================================================
+
+--liquibase formatted sql
+
+--changeset iam:create-client-redirect-uri
+
+CREATE TABLE Client_Redirect_URI
+(
+    id           UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    client_id    UUID NOT NULL,
+    redirect_uri TEXT NOT NULL,
+    created_at   TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at   TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT fk_client_redirect_uri_client
+        FOREIGN KEY (client_id)
+        REFERENCES Client(id)
+        ON DELETE CASCADE,
+
+    CONSTRAINT uq_client_redirect_uri
+        UNIQUE (client_id, redirect_uri)
+);
+
+CREATE TRIGGER trg_client_redirect_uri_updated_at
+BEFORE UPDATE ON Client_Redirect_URI
+FOR EACH ROW
+EXECUTE FUNCTION set_updated_at();
+
+--rollback DROP TRIGGER trg_client_redirect_uri_updated_at ON Client_Redirect_URI;
+--rollback DROP TABLE Client_Redirect_URI;
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\resources\db\changelog\ClientRedirectUri\ClientRedirectUriTable-master.yaml
+==================================================
+databaseChangeLog:
+
+  - include:
+      file: db/changelog/ClientRedirectUri/ClientRedirectUriTable-001-createtable.sql
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\resources\db\changelog\ClientScopes\ClientScopesTable-001-createtable.sql
+==================================================
+
+--liquibase formatted sql
+
+--changeset iam:create-client-scope
+
+CREATE TABLE client_scope
+(
+    id         UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    client_id  UUID NOT NULL,
+    scope_id   UUID NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT fk_client_scope_client
+        FOREIGN KEY (client_id)
+        REFERENCES client(id)
+        ON DELETE CASCADE,
+
+    CONSTRAINT fk_client_scope_scope
+        FOREIGN KEY (scope_id)
+        REFERENCES oauth_scope(id),
+
+    CONSTRAINT uq_client_scope
+        UNIQUE (client_id, scope_id)
+);
+
+--rollback DROP TABLE client_scope;
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\resources\db\changelog\ClientScopes\ClientScopesTable-master.yaml
+==================================================
+databaseChangeLog:
+
+  - include:
+      file: db/changelog/ClientScopes/ClientScopesTable-001-createtable.sql
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\resources\db\changelog\db.changelog-master.yaml
+==================================================
+databaseChangeLog:
+
+  - include:
+      file: db/changelog/platformAdmin/platformAdmin-master.yaml
+  - include:
+      file: db/changelog/Updated_atTrigger/UpdatedatTrigger-master.yaml
+  - include:
+      file:  db/changelog/KeysTable/KeysTable-master.yaml
+  - include:
+      file: db/changelog/RefreshToken/RefreshToken-master.yaml
+  - include:
+      file: db/changelog/RealmsTable/RealmTable-master.yaml
+  - include:
+      file: db/changelog/Client/ClientTABLE-master.yaml
+  - include:
+      file: db/changelog/IdentityPermissions/IdentityPermissions-master.yaml
+  - include:
+      file: db/changelog/OauthScopes/OauthScopesTable-master.yaml
+
+
+  - include:
+      file: db/changelog/ClientAuthMethods/ClientAuthMethods-master.yaml
+  - include:
+      file: db/changelog/PrivateClientsAuth/PrivateClientAuth-master.yaml
+  - include:
+      file: db/changelog/Clientpublickey_supported_algorithams/Clientpublickey_supported_algorithams-master.yaml
+  - include:
+      file: db/changelog/ClientRedirectUri/ClientRedirectUriTable-master.yaml
+  - include:
+      file: db/changelog/ClientScopes/ClientScopesTable-master.yaml
+  - include:
+      file: db/changelog/PublickKeyAuthMethod/PublicKeyAuthTable-master.yaml
+  - include:
+      file: db/changelog/SecretTokenAuthMethod/SecretTokenAuthMethod-master.yaml
+  - include:
+      file: db/changelog/TlsAuthMETHOD/TlsAuthMethod-master.yaml
+  - include:
+      file: db/changelog/TrustedCertificates/TrustedCertificates-master.yaml
+  - include:
+      file: db/changelog/ClientPermissions/ClientPermissionstable-master.yaml
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\resources\db\changelog\IdentityPermissions\IdentityPermissions-master.yaml
+==================================================
+databaseChangeLog:
+  - include:
+      file: db/changelog/IdentityPermissions/IdentityPermissionsTable-001-createtable.sql
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\resources\db\changelog\IdentityPermissions\IdentityPermissionsTable-001-createtable.sql
+==================================================
+
+--liquibase formatted sql
+
+--changeset iam:008-create-iam-permission
+
+CREATE TABLE Identity_Permission
+(
+    id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    code        VARCHAR(100) NOT NULL,
+    description VARCHAR(255) NOT NULL,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT uk_iam_permission_code
+        UNIQUE (code)
+);
+
+--changeset iam:009-insert-default-iam-permissions
+
+INSERT INTO Identity_Permission (code, description)
+VALUES
+    ('IDENTITY_CREATE', 'Allows creation of new identities'),
+    ('IDENTITY_READ', 'Allows reading identity information'),
+    ('IDENTITY_UPDATE', 'Allows updating existing identities'),
+    ('IDENTITY_READ_BY_TOKEN_ID', 'Allows retrieving identity information associated with a token ID');
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\resources\db\changelog\KeysTable\KeysTable-001-creatingKeysTable.sql
+==================================================
+
+CREATE TABLE signing_key (
+    id BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+
+    kid VARCHAR(255) NOT NULL UNIQUE,
+
+    algorithm VARCHAR(50) NOT NULL,
+
+    public_key TEXT NOT NULL,
+
+    encrypted_private_key TEXT NOT NULL,
+
+    wrapped_dek TEXT NOT NULL,
+
+    status VARCHAR(20) NOT NULL,
+
+    created_at TIMESTAMPTZ NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL,
+    activated_at TIMESTAMPTZ,
+    retired_at TIMESTAMPTZ,
+    expired_at TIMESTAMPTZ,
+
+    CONSTRAINT chk_signing_key_status
+        CHECK (status IN ('ACTIVE', 'RETIRING', 'RETIRED'))
+);
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\resources\db\changelog\KeysTable\KeysTable-master.yaml
+==================================================
+databaseChangeLog:
+
+  - include:
+      file: db/changelog/KeysTable/KeysTable-001-creatingKeysTable.sql
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\resources\db\changelog\KeysTable\KeyTable-001-create updated_at.sql
+==================================================
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\resources\db\changelog\OauthScopes\OauthScopesTable-001-createtable.sql
+==================================================
+
+--liquibase formatted sql
+
+--changeset iam:005-create-oauth-scope
+
+CREATE TABLE oauth_scope
+(
+    id          UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    code        VARCHAR(100) NOT NULL,
+    description VARCHAR(255) NOT NULL,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT uk_oauth_scope_code
+        UNIQUE (code)
+);
+
+--changeset iam:006-insert-default-oauth-scopes
+
+INSERT INTO oauth_scope (code, description)
+VALUES
+    (
+        'openid',
+        'Requests OpenID Connect authentication and an ID Token containing the authenticated user subject identifier'
+    ),
+    (
+        'profile',
+        'Requests standard user profile claims such as name, username, picture, and other supported profile attributes'
+    ),
+    (
+        'email',
+        'Requests the authenticated user email address and email verification status'
+    );
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\resources\db\changelog\OauthScopes\OauthScopesTable-master.yaml
+==================================================
+databaseChangeLog:
+
+  - include:
+      file: db/changelog/OauthScopes/OauthScopesTable-001-createtable.sql
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\resources\db\changelog\platformAdmin\platformAdmin-001-createtable.sql
+==================================================
+
+CREATE TABLE platform_admin (
+    platform_admin_id UUID PRIMARY KEY,
+    username VARCHAR(255) NOT NULL UNIQUE,
+    password VARCHAR(255) NOT NULL,
+    created_at TIMESTAMP NOT NULL,
+    updated_at TIMESTAMP NOT NULL
+);
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\resources\db\changelog\platformAdmin\platformAdmin-002-createtable.sql
+==================================================
+ALTER TABLE platform_admin
+    ALTER COLUMN platform_admin_id
+    SET DEFAULT gen_random_uuid();
+
+   ALTER TABLE platform_admin
+        ALTER COLUMN created_at TYPE TIMESTAMPTZ
+        USING created_at AT TIME ZONE 'UTC';
+
+   ALTER TABLE platform_admin
+        ALTER COLUMN updated_at TYPE TIMESTAMPTZ
+        USING updated_at AT TIME ZONE 'UTC';
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\resources\db\changelog\platformAdmin\platformAdmin-master.yaml
+==================================================
+databaseChangeLog:
+
+  - include:
+      file: db/changelog/platformAdmin/platformAdmin-001-createtable.sql
+  - include:
+      file: db/changelog/platformAdmin/platformAdmin-002-createtable.sql
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\resources\db\changelog\PrivateClientsAuth\PrivateClientAuth-master.yaml
+==================================================
+databaseChangeLog:
+  - include:
+     file: db/changelog/PrivateClientsAuth/PrivateClientAuthTable-001-createtable.sql
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\resources\db\changelog\PrivateClientsAuth\PrivateClientAuthTable-001-createtable.sql
+==================================================
+--liquibase formatted sql
+
+--changeset iam:create-private-client-authentication
+CREATE TABLE privateclient_authentication
+(
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    client_id       UUID NOT NULL,
+    auth_method_id  UUID NOT NULL,
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT fk_pca_client_id
+        FOREIGN KEY (client_id)
+        REFERENCES Client(id)
+        ON DELETE CASCADE,
+
+    CONSTRAINT fk_pca_auth_method_id
+        FOREIGN KEY (auth_method_id)
+        REFERENCES privateclient_authentication_method(id),
+
+    CONSTRAINT uq_pca_client_id
+        UNIQUE (client_id)
+);
+
+--rollback DROP TABLE privateclient_authentication;
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\resources\db\changelog\PublickKeyAuthMethod\PublicKeyAuthTable-001-createtable.sql
+==================================================
+
+--liquibase formatted sql
+
+--changeset iam:create-client-public-key-authentication
+
+CREATE TABLE ClientPublickey_Authentication
+(
+    id                       UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    client_authentication_id UUID NOT NULL,
+    key_id                   VARCHAR(100) NOT NULL,
+    supported_algorithm_id   UUID NOT NULL,
+    public_key               TEXT NOT NULL,
+    created_at               TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at               TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT fk_client_public_key_authentication
+        FOREIGN KEY (client_authentication_id)
+        REFERENCES PrivateClient_Authentication(id)
+        ON DELETE CASCADE,
+
+    CONSTRAINT fk_client_public_key_algorithm
+        FOREIGN KEY (supported_algorithm_id)
+        REFERENCES client_public_key_supported_algorithms(id),
+
+    CONSTRAINT uq_client_public_key_authentication
+        UNIQUE (client_authentication_id)
+);
+
+CREATE TRIGGER trg_client_public_key_authentication_updated_at
+BEFORE UPDATE ON ClientPublickey_Authentication
+FOR EACH ROW
+EXECUTE FUNCTION set_updated_at();
+
+--rollback DROP TRIGGER trg_client_public_key_authentication_updated_at ON ClientPublickey_Authentication;
+--rollback DROP TABLE ClientPublickey_Authentication;
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\resources\db\changelog\PublickKeyAuthMethod\PublicKeyAuthTable-002-AddUniqueConstraints.sql
+==================================================
+ALTER TABLE ClientPublickey_Authentication
+ADD CONSTRAINT uq_client_public_key_key_id
+UNIQUE (key_id);
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\resources\db\changelog\PublickKeyAuthMethod\PublicKeyAuthTable-master.yaml
+==================================================
+databaseChangeLog:
+
+- include:
+      file: db/changelog/PublickKeyAuthMethod/PublicKeyAuthTable-001-createtable.sql
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\resources\db\changelog\RealmsTable\RealmTable-001-createtable.sql
+==================================================
+
+--liquibase formatted sql
+
+--changeset iam:create-realm
+
+CREATE TABLE realm
+(
+    realm_id     UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    name         VARCHAR(150) NOT NULL,
+    realm_key    VARCHAR(100) NOT NULL,
+    description  VARCHAR(500),
+    enabled      BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at   TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at   TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT uk_realm_realm_key
+        UNIQUE (realm_key),
+
+--    CONSTRAINT chk_realm_realm_key_format
+--        CHECK (realm_key ~ '^[a-z0-9]+(-[a-z0-9]+)*$'),
+
+    CONSTRAINT chk_realm_name_not_blank
+        CHECK (LENGTH(TRIM(name)) > 0),
+
+    CONSTRAINT chk_realm_description_not_blank
+        CHECK (
+            description IS NULL
+            OR LENGTH(TRIM(description)) > 0
+        )
+);
+
+CREATE TRIGGER trg_realm_updated_at
+BEFORE UPDATE ON Realm
+FOR EACH ROW
+EXECUTE FUNCTION set_updated_at();
+
+--rollback DROP TRIGGER trg_realm_updated_at ON Realm;
+--rollback DROP TABLE Realm;
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\resources\db\changelog\RealmsTable\RealmTable-master.yaml
+==================================================
+databaseChangeLog:
+
+  - include:
+      file: db/changelog/RealmsTable/RealmTable-001-createtable.sql
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\resources\db\changelog\RefreshToken\RefreshToken-001-creatingtokentable.sql
+==================================================
+
+--liquibase formatted sql
+
+--changeset iam-server:20261110-create-platform-admin-refresh-token
+
+CREATE TABLE platform_admin_refresh_token
+(
+    -- Unique identity of each refresh-token record
+    refresh_token_id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+
+    -- Admin who owns this refresh token
+    platform_admin_id UUID NOT NULL,
+
+    -- SHA-256 hash of the original refresh token
+    token_hash VARCHAR(64) NOT NULL,
+
+    -- Identifies the login session to which this token belongs
+    family_id UUID NOT NULL,
+
+    -- When this refresh token was created
+    created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    -- When this refresh token expires
+    expires_at TIMESTAMPTZ NOT NULL,
+
+    -- Whether this refresh token has been revoked or consumed
+    is_revoked BOOLEAN NOT NULL DEFAULT FALSE,
+
+    -- ID of the new token that replaced this token
+    replaced_by UUID,
+
+
+    -- Each token hash must be unique
+    CONSTRAINT uk_platform_admin_refresh_token_hash
+        UNIQUE (token_hash),
+
+
+    -- Every refresh token must belong to an existing platform admin
+    CONSTRAINT fk_refresh_token_platform_admin
+        FOREIGN KEY (platform_admin_id)
+        REFERENCES platform_admin (platform_admin_id)
+        ON DELETE CASCADE,
+
+
+    -- A replacement must reference an existing refresh-token record
+    CONSTRAINT fk_refresh_token_replaced_by
+        FOREIGN KEY (replaced_by)
+        REFERENCES platform_admin_refresh_token (refresh_token_id),
+
+
+    -- SHA-256 hexadecimal hash must contain exactly 64 lowercase characters
+    CONSTRAINT chk_refresh_token_hash_format
+        CHECK (token_hash ~ '^[0-9a-f]{64}$'),
+
+
+    -- Expiration must be later than creation
+    CONSTRAINT chk_refresh_token_expiry
+        CHECK (expires_at > created_at),
+
+
+    -- A token cannot replace itself
+    CONSTRAINT chk_refresh_token_not_self_replaced
+        CHECK (
+            replaced_by IS NULL
+            OR replaced_by <> refresh_token_id
+        ),
+
+
+    -- A token must be revoked before it can have a replacement
+    CONSTRAINT chk_refresh_token_replacement_revoked
+        CHECK (
+            replaced_by IS NULL
+            OR is_revoked = TRUE
+        )
+);
+
+
+-- Helps find all refresh tokens belonging to a platform admin
+CREATE INDEX idx_refresh_token_platform_admin
+    ON platform_admin_refresh_token (platform_admin_id);
+
+
+-- Helps find all tokens belonging to one login session
+CREATE INDEX idx_refresh_token_family
+    ON platform_admin_refresh_token (family_id);
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\resources\db\changelog\RefreshToken\RefreshToken-master.yaml
+==================================================
+databaseChangeLog:
+
+  - include:
+      file: db/changelog/RefreshToken/RefreshToken-001-creatingtokentable.sql
+      
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\resources\db\changelog\SecretTokenAuthMethod\SecretTokenAuthMethod-001-createtable.sql
+==================================================
+
+--liquibase formatted sql
+
+--changeset iam:create-secret-token-auth-method
+
+CREATE TABLE secret_token_auth_method
+(
+    id                       UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    client_authentication_id UUID NOT NULL,
+    secret_hash              VARCHAR(255) NOT NULL,
+    created_at               TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at               TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT fk_secret_token_auth_method_client_authentication
+        FOREIGN KEY (client_authentication_id)
+        REFERENCES privateclient_authentication(id)
+        ON DELETE CASCADE,
+
+    CONSTRAINT uq_secret_token_auth_method_client_authentication
+        UNIQUE (client_authentication_id)
+);
+
+CREATE TRIGGER trg_secret_token_auth_method_updated_at
+BEFORE UPDATE ON secret_token_auth_method
+FOR EACH ROW
+EXECUTE FUNCTION set_updated_at();
+
+--rollback DROP TRIGGER trg_secret_token_auth_method_updated_at ON secret_token_auth_method;
+--rollback DROP TABLE secret_token_auth_method;
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\resources\db\changelog\SecretTokenAuthMethod\SecretTokenAuthMethod-master.yaml
+==================================================
+databaseChangeLog:
+
+  - include:
+      file: db/changelog/SecretTokenAuthMethod/SecretTokenAuthMethod-001-createtable.sql
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\resources\db\changelog\TlsAuthMETHOD\TlsAuthMethod-001-createtable.sql
+==================================================
+CREATE TABLE  Tls_AuthMethod
+(
+    id                       UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    client_authentication_id UUID NOT NULL,
+    certificate_pem          TEXT NOT NULL,
+    fingerprint              VARCHAR(64) NOT NULL,
+    created_at               TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at               TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT fk_oauth_client_tls_certificate_authentication
+        FOREIGN KEY (client_authentication_id)
+        REFERENCES privateclient_authentication(id)
+        ON DELETE CASCADE,
+
+    CONSTRAINT uq_oauth_client_tls_certificate_authentication
+        UNIQUE (client_authentication_id)
+);
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\resources\db\changelog\TlsAuthMETHOD\TlsAuthMethod-001-DELETETABLE.sql
+==================================================
+DROP TABLE IF EXISTS Tls_AuthMethod;
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\resources\db\changelog\TlsAuthMETHOD\TlsAuthMethod-master.yaml
+==================================================
+databaseChangeLog:
+
+  - include:
+      file: db/changelog/TlsAuthMETHOD/TlsAuthMethod-001-createtable.sql
+  - include:
+      file: db/changelog/TlsAuthMETHOD/TlsAuthMethod-001-DELETETABLE.sql
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\resources\db\changelog\TrustedCertificates\TrustedCertificates-master.yaml
+==================================================
+databaseChangeLog:
+
+  - include:
+      file: db/changelog/TrustedCertificates/TrustedCertificateTable-001-createtable.sql
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\resources\db\changelog\TrustedCertificates\TrustedCertificateTable-001-createtable.sql
+==================================================
+
+--liquibase formatted sql
+
+--changeset iam:create-trusted-certificates
+
+CREATE TABLE trusted_certificates
+(
+    id              UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    name            VARCHAR(150) NOT NULL,
+    certificate_pem TEXT NOT NULL,
+    fingerprint     VARCHAR(64) NOT NULL,
+    is_active       BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at      TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT uq_trusted_certificates_fingerprint
+        UNIQUE (fingerprint),
+
+    CONSTRAINT chk_trusted_certificates_fingerprint_format
+        CHECK (fingerprint ~ '^[A-Fa-f0-9]{64}$')
+);
+
+CREATE TRIGGER trg_trusted_certificates_updated_at
+BEFORE UPDATE ON trusted_certificates
+FOR EACH ROW
+EXECUTE FUNCTION set_updated_at();
+
+--rollback DROP TRIGGER trg_trusted_certificates_updated_at ON trusted_certificates;
+--rollback DROP TABLE trusted_certificates;
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\resources\db\changelog\Updated_atTrigger\UpdatedatTrigger-001-createtable.sql
+==================================================
+CREATE OR REPLACE FUNCTION set_updated_at()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    NEW.updated_at = statement_timestamp();
+    RETURN NEW;
+END;
+$$;
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\resources\db\changelog\Updated_atTrigger\UpdatedatTrigger-master.yaml
+==================================================
+databaseChangeLog:
+  - include:
+      file: db/changelog/Updated_atTrigger/UpdatedatTrigger-001-createtable.sql
