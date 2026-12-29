@@ -9,6 +9,7 @@ import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
 import jakarta.persistence.UniqueConstraint;
+import jakarta.persistence.Version;
 import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
@@ -37,6 +38,8 @@ import java.util.UUID;
 @Getter
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class IdentityProfileAttributeDefinitionEntity {
+
+    public static IdentityProfileAttributeDefinitionEntity create() { return new IdentityProfileAttributeDefinitionEntity(); }
 
     @Id
     @Generated(event = EventType.INSERT)
@@ -81,6 +84,11 @@ public class IdentityProfileAttributeDefinitionEntity {
     @Setter
     @Column(name = "editable_by", nullable = false, length = 20)
     private String editableBy;
+
+    @Version
+    @Column(name = "version", nullable = false)
+    private long version;
+
 
     @Generated(event = EventType.INSERT)
     @ColumnDefault("CURRENT_TIMESTAMP")

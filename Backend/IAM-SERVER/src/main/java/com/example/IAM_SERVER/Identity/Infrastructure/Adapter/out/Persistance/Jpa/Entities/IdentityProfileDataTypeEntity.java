@@ -34,6 +34,8 @@ import java.util.UUID;
 @NoArgsConstructor(access = AccessLevel.PROTECTED)
 public class IdentityProfileDataTypeEntity {
 
+    public static IdentityProfileDataTypeEntity create() { return new IdentityProfileDataTypeEntity(); }
+
     @Id
     @Generated(event = EventType.INSERT)
     @ColumnDefault("gen_random_uuid()")

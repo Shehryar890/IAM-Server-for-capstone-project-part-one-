@@ -1,3 +1,5 @@
 databaseChangeLog:
   - include:
       file: db/changelog/IdentitySchemaProfileAttribute/IdentitySchemaProfileAttribute-001-createtable.sql
+  - include:
+      file: db/changelog/IdentitySchemaProfileAttribute/IdentitySchemaProfileAttribute-002-add-version.sql
