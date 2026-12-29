@@ -1,0 +1,779 @@
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Realm\Adapter\in\Rest\Controllers\CreateRealmController.java
+==================================================
+package com.example.IAM_SERVER.Realm.Adapter.in.Rest.Controllers;
+
+import com.example.IAM_SERVER.Realm.Domain.Model.Realm;
+
+import com.example.IAM_SERVER.Realm.Domain.Port.in.RegisterRealmUseCase;
+import com.example.IAM_SERVER.Realm.Dtos.IncomingRequestDtos.CreateRealmRequest;
+import com.example.IAM_SERVER.Realm.Dtos.ServiceLayerin.RegisterRealmCommand;
+import lombok.RequiredArgsConstructor;
+
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.*;
+
+import jakarta.validation.Valid;
+
+@RestController
+@RequestMapping("/api/v1/realms")
+@RequiredArgsConstructor
+public class CreateRealmController {
+
+    private final RegisterRealmUseCase registerRealmUseCase;
+
+    @PostMapping
+    public ResponseEntity<Realm> createRealm(
+            @Valid @RequestBody CreateRealmRequest request
+    ) {
+
+        RegisterRealmCommand command = new RegisterRealmCommand(
+                request.name(),
+                request.realmKey(),
+                request.description()
+        );
+
+        Realm createdRealm = registerRealmUseCase.execute(command);
+
+        return ResponseEntity
+                .status(HttpStatus.CREATED)
+                .body(createdRealm);
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Realm\Adapter\out\Jpa\Entities\RealmEntity.java
+==================================================
+
+package com.example.IAM_SERVER.Realm.Adapter.out.Jpa.Entities;
+
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.Id;
+import jakarta.persistence.Table;
+import lombok.AccessLevel;
+import lombok.Getter;
+import lombok.NoArgsConstructor;
+import lombok.Setter;
+import org.hibernate.annotations.ColumnDefault;
+import org.hibernate.annotations.Generated;
+import org.hibernate.generator.EventType;
+
+import java.time.Instant;
+import java.util.UUID;
+
+@Entity
+@Table(name = "realm")
+@Getter
+@NoArgsConstructor(access = AccessLevel.PROTECTED)
+public class RealmEntity {
+
+    @Id
+    @Generated
+    @ColumnDefault("gen_random_uuid()")
+    @Column(name = "realm_id", nullable = false, updatable = false)
+    private UUID realmId;
+
+    @Setter
+    @Column(name = "name", nullable = false, length = 150)
+    private String name;
+
+    @Setter
+    @Column(name = "realm_key", nullable = false, length = 100)
+    private String realmKey;
+
+    @Setter
+    @Column(name = "description", length = 500)
+    private String description;
+
+    @Setter
+    @Column(name = "enabled", nullable = false)
+    private boolean enabled;
+
+    @Generated
+    @ColumnDefault("CURRENT_TIMESTAMP")
+    @Column(name = "created_at", nullable = false, updatable = false)
+    private Instant createdAt;
+
+    @Generated(event = {EventType.INSERT, EventType.UPDATE})
+    @ColumnDefault("CURRENT_TIMESTAMP")
+    @Column(name = "updated_at", nullable = false)
+    private Instant updatedAt;
+
+
+    public static RealmEntity create() {
+        return new RealmEntity();
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Realm\Adapter\out\Jpa\mapper\RealmMapper.java
+==================================================
+package com.example.IAM_SERVER.Realm.Adapter.out.Jpa.mapper;
+
+
+import com.example.IAM_SERVER.Realm.Adapter.out.Jpa.Entities.RealmEntity;
+import com.example.IAM_SERVER.Realm.Domain.Model.Realm;
+import com.example.IAM_SERVER.Realm.Domain.Model.RealmKey;
+
+
+public class RealmMapper {
+
+    private RealmMapper() {
+        // Utility class
+    }
+
+    // Domain -> JPA Entity
+    public static RealmEntity toEntity(Realm realm) {
+
+        RealmEntity entity = RealmEntity.create();
+
+        entity.setName(realm.getName());
+        entity.setRealmKey(realm.getRealmKey().value());
+        entity.setDescription(realm.getDescription());
+        entity.setEnabled(realm.isEnabled());
+
+        return entity;
+    }
+
+    // JPA Entity -> Domain
+    public static Realm toDomain(RealmEntity entity) {
+
+        return Realm.reconstitute(
+                entity.getRealmId(),
+                entity.getName(),
+                new RealmKey(entity.getRealmKey()),
+                entity.getDescription(),
+                entity.isEnabled(),
+                entity.getCreatedAt(),
+                entity.getUpdatedAt()
+        );
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Realm\Adapter\out\Jpa\RepositoryAdapter\RealmJpaAdapter.java
+==================================================
+package com.example.IAM_SERVER.Realm.Adapter.out.Jpa.RepositoryAdapter;
+
+import com.example.IAM_SERVER.Realm.Adapter.out.Jpa.Entities.RealmEntity;
+import com.example.IAM_SERVER.Realm.Adapter.out.Jpa.SpringDataRepo.RealmJpaRepository;
+import com.example.IAM_SERVER.Realm.Adapter.out.Jpa.mapper.RealmMapper;
+
+import com.example.IAM_SERVER.Realm.Domain.Model.Realm;
+import com.example.IAM_SERVER.Realm.Domain.Model.RealmKey;
+import com.example.IAM_SERVER.Realm.Domain.Port.Database.RealmDatabasePort;
+
+
+import com.example.IAM_SERVER.Realm.Exceptions.RealmKeyAlreadyExistsException;
+import com.example.IAM_SERVER.Realm.Utility.DatabaseExceptionUtils;
+import lombok.RequiredArgsConstructor;
+
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.util.Optional;
+import java.util.UUID;
+
+@Component
+@RequiredArgsConstructor
+public class RealmJpaAdapter implements RealmDatabasePort {
+
+    private static final String REALM_KEY_CONSTRAINT =
+            "uk_realm_realm_key";
+
+    private final RealmJpaRepository realmJpaRepository;
+
+    @Override
+    @Transactional
+    public Realm save(Realm realm) {
+
+        try {
+
+            // 1. Convert domain object into JPA entity
+            RealmEntity realmEntity = RealmMapper.toEntity(realm);
+
+            // 2. Persist entity using Hibernate
+            RealmEntity savedEntity =
+                    realmJpaRepository.saveAndFlush(realmEntity);
+
+            // 3. Convert persisted entity back into domain object
+            return RealmMapper.toDomain(savedEntity);
+
+        } catch (DataIntegrityViolationException exception) {
+
+            if (DatabaseExceptionUtils.hasConstraintViolation(
+                    exception,
+                    REALM_KEY_CONSTRAINT
+            )) {
+                throw new RealmKeyAlreadyExistsException("duplicate realm key exists ");
+            }
+
+            throw exception;
+        }
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public boolean existsByRealmKey(RealmKey realmKey) {
+
+        return realmJpaRepository.existsByRealmKey(realmKey.value());
+    }
+    @Override
+    @Transactional(readOnly = true)
+    public Optional<Realm> findById(UUID id) {
+
+        return realmJpaRepository.findById(id)
+                .map(RealmMapper::toDomain);
+    }
+
+
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Realm\Adapter\out\Jpa\SpringDataRepo\RealmJpaRepository.java
+==================================================
+package com.example.IAM_SERVER.Realm.Adapter.out.Jpa.SpringDataRepo;
+
+
+import com.example.IAM_SERVER.Realm.Adapter.out.Jpa.Entities.RealmEntity;
+import org.springframework.data.jpa.repository.JpaRepository;
+
+import java.util.UUID;
+
+public interface RealmJpaRepository extends JpaRepository<RealmEntity, UUID> {
+
+    boolean existsByRealmKey(String realmKey);
+
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Realm\appplication\services\RegisterRealmService.java
+==================================================
+package com.example.IAM_SERVER.Realm.appplication.services;
+
+import com.example.IAM_SERVER.Realm.Domain.Model.Realm;
+import com.example.IAM_SERVER.Realm.Domain.Model.RealmKey;
+import com.example.IAM_SERVER.Realm.Domain.Port.Database.RealmDatabasePort;
+import com.example.IAM_SERVER.Realm.Domain.Port.in.RegisterRealmUseCase;
+
+
+import com.example.IAM_SERVER.Realm.Dtos.ServiceLayerin.RegisterRealmCommand;
+import com.example.IAM_SERVER.Realm.Exceptions.RealmKeyAlreadyExistsException;
+import com.example.IAM_SERVER.Realm.Logging.CreateRealmUsecaseLogging.TrackRealmRegistration;
+import lombok.RequiredArgsConstructor;
+
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+@Service
+@RequiredArgsConstructor
+public class RegisterRealmService implements RegisterRealmUseCase {
+
+    private final RealmDatabasePort realmDatabasePort;
+
+    @Override
+    @TrackRealmRegistration
+    @Transactional
+    public Realm execute(RegisterRealmCommand command) {
+
+        // 1. Create and validate the RealmKey value object
+        RealmKey realmKey = new RealmKey(command.realmKey());
+
+        // 2. Check whether the realm key already exists
+        boolean realmKeyExists =
+                realmDatabasePort.existsByRealmKey(realmKey);
+
+        if (realmKeyExists) {
+            throw new RealmKeyAlreadyExistsException("realm key already exisits");
+        }
+
+        // 3. Create the Realm domain object
+        Realm realm = Realm.create(
+                command.name(),
+                realmKey,
+                command.description()
+        );
+
+        // 4. Persist the realm
+        // Adapter handles duplicate-key violations caused by concurrent requests
+        return realmDatabasePort.save(realm);
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Realm\Domain\Model\Realm.java
+==================================================
+package com.example.IAM_SERVER.Realm.Domain.Model;
+
+
+
+import com.example.IAM_SERVER.Realm.Exceptions.RealmDomainValidationException;
+
+
+import java.time.Instant;
+import java.util.UUID;
+
+public class Realm {
+
+    private final UUID realmId;
+
+    private String name;
+    private RealmKey realmKey;
+    private String description;
+    private boolean enabled;
+
+    private final Instant createdAt;
+    private final Instant updatedAt;
+
+    private Realm(
+            UUID realmId,
+            String name,
+            RealmKey realmKey,
+            String description,
+            boolean enabled,
+            Instant createdAt,
+            Instant updatedAt
+    ) {
+        this.realmId = realmId;
+        this.name = validateName(name);
+        this.realmKey = validateRealmKey(realmKey);
+        this.description = validateDescription(description);
+        this.enabled = enabled;
+        this.createdAt = createdAt;
+        this.updatedAt = updatedAt;
+    }
+
+    // Factory method for creating a new Realm
+    public static Realm create(
+            String name,
+            RealmKey realmKey,
+            String description
+    ) {
+        return new Realm(
+                null,
+                name,
+                realmKey,
+                description,
+                true,
+                null,
+                null
+        );
+    }
+
+    // Factory method for reconstructing an existing Realm
+    public static Realm reconstitute(
+            UUID realmId,
+            String name,
+            RealmKey realmKey,
+            String description,
+            boolean enabled,
+            Instant createdAt,
+            Instant updatedAt
+    ) {
+        if (realmId == null) {
+            throw new RealmDomainValidationException(
+                    "Realm ID cannot be null"
+            );
+        }
+
+        if (createdAt == null) {
+            throw new RealmDomainValidationException
+            (
+                    "Realm creation timestamp cannot be null"
+            );
+        }
+
+        if (updatedAt == null) {
+            throw new RealmDomainValidationException(
+                    "Realm update timestamp cannot be null"
+            );
+        }
+
+        return new Realm(
+                realmId,
+                name,
+                realmKey,
+                description,
+                enabled,
+                createdAt,
+                updatedAt
+        );
+    }
+
+    // Business operations
+
+    public void rename(String name) {
+        this.name = validateName(name);
+    }
+
+    public void changeRealmKey(RealmKey realmKey) {
+        this.realmKey = validateRealmKey(realmKey);
+    }
+
+    public void changeDescription(String description) {
+        this.description = validateDescription(description);
+    }
+
+    public void enable() {
+        this.enabled = true;
+    }
+
+    public void disable() {
+        this.enabled = false;
+    }
+
+    // Business invariant validation
+
+    private static String validateName(String name) {
+
+        if (name == null || name.isBlank()) {
+            throw new RealmDomainValidationException
+           (
+                    "Realm name cannot be null or blank"
+            );
+        }
+
+
+        return name;
+    }
+
+    private static RealmKey validateRealmKey(RealmKey realmKey) {
+
+        if (realmKey == null) {
+            throw new RealmDomainValidationException(
+
+                    "Realm key cannot be null"
+            );
+        }
+
+        return realmKey;
+    }
+
+    private static String validateDescription(String description) {
+
+        if (description == null) {
+            return null;
+        }
+
+        if (description.isBlank()) {
+            throw new RealmDomainValidationException(
+
+                    "Realm description cannot be blank"
+            );
+        }
+
+        if (description.length() > 500) {
+            throw new RealmDomainValidationException(
+
+                    "Realm description cannot exceed 500 characters"
+            );
+        }
+
+        return description;
+    }
+public boolean isenabled(){
+        if(this.enabled){
+            return true;
+        }
+        else{
+            return false;
+
+        }}
+    // Read-only accessors
+
+    public UUID getRealmId() {
+        return realmId;
+    }
+
+    public String getName() {
+        return name;
+    }
+
+    public RealmKey getRealmKey() {
+        return realmKey;
+    }
+
+    public String getDescription() {
+        return description;
+    }
+
+    public boolean isEnabled() {
+        return enabled;
+    }
+
+    public Instant getCreatedAt() {
+        return createdAt;
+    }
+
+    public Instant getUpdatedAt() {
+        return updatedAt;
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Realm\Domain\Model\RealmKey.java
+==================================================
+package com.example.IAM_SERVER.Realm.Domain.Model;
+
+import com.example.IAM_SERVER.Realm.Exceptions.RealmDomainValidationException;
+import com.example.IAM_SERVER.Realm.Exceptions.RealmDomainValidationException;
+
+
+import java.util.regex.Pattern;
+
+public record RealmKey(String value) {
+
+    private static final int MAX_LENGTH = 100;
+
+    private static final Pattern NON_BLANK_PATTERN =
+            Pattern.compile(".*\\S.*");
+
+    public RealmKey {
+        if (value == null) {
+            throw new RealmDomainValidationException(
+                    "Realm key cannot be null"
+            );
+        }
+
+        if (!NON_BLANK_PATTERN.matcher(value).matches()) {
+            throw new RealmDomainValidationException(
+                    "Realm key cannot be blank"
+            );
+        }
+
+        if (value.length() > MAX_LENGTH) {
+            throw new RealmDomainValidationException(
+                    "Realm key cannot exceed 100 characters"
+            );
+        }
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Realm\Domain\Port\Database\RealmDatabasePort.java
+==================================================
+package com.example.IAM_SERVER.Realm.Domain.Port.Database;
+
+import com.example.IAM_SERVER.Realm.Domain.Model.Realm;
+import com.example.IAM_SERVER.Realm.Domain.Model.RealmKey;
+
+import java.util.Optional;
+import java.util.UUID;
+
+public interface RealmDatabasePort {
+
+    Realm save(Realm realm);
+    boolean existsByRealmKey(RealmKey realmKey);
+    Optional<Realm> findById(UUID id);
+
+
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Realm\Domain\Port\in\RegisterRealmUseCase.java
+==================================================
+package com.example.IAM_SERVER.Realm.Domain.Port.in;
+
+import com.example.IAM_SERVER.Realm.Domain.Model.Realm;
+import com.example.IAM_SERVER.Realm.Dtos.ServiceLayerin.RegisterRealmCommand;
+
+public interface RegisterRealmUseCase {
+
+    Realm execute(RegisterRealmCommand command);
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Realm\Dtos\IncomingRequestDtos\CreateRealmRequest.java
+==================================================
+package com.example.IAM_SERVER.Realm.Dtos.IncomingRequestDtos;
+
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
+
+public record CreateRealmRequest(
+
+        @NotBlank(message = "Realm name is required.")
+        @Size(max = 150, message = "Realm name must not exceed 150 characters.")
+        String name,
+
+        @NotBlank(message = "Realm key is required.")
+        @Size(max = 100, message = "Realm key must not exceed 100 characters.")
+        String realmKey,
+
+        @Size(max = 500, message = "Realm description must not exceed 500 characters.")
+        String description
+
+) {
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Realm\Dtos\ServiceLayerin\RegisterRealmCommand.java
+==================================================
+package com.example.IAM_SERVER.Realm.Dtos.ServiceLayerin;
+
+public record RegisterRealmCommand(
+        String name,
+        String realmKey,
+        String description
+) {
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Realm\Exceptions\RealmDomainValidationException.java
+==================================================
+package com.example.IAM_SERVER.Realm.Exceptions;
+
+import com.example.IAM_SERVER.GlobalErrorHandling.GlobalExceptions.BadRequestException;
+
+public class RealmDomainValidationException extends BadRequestException {
+
+    public RealmDomainValidationException(String message) {
+        super("REALM_DOMAIN_VALIDATION_FAILED", message);
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Realm\Exceptions\RealmKeyAlreadyExistsException.java
+==================================================
+package com.example.IAM_SERVER.Realm.Exceptions;
+
+
+import com.example.IAM_SERVER.GlobalErrorHandling.GlobalExceptions.ConflictException;
+
+public class RealmKeyAlreadyExistsException extends ConflictException {
+
+    public RealmKeyAlreadyExistsException(String message) {
+        super("REALM_KEY_ALREADY_EXISTS", message);
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Realm\Logging\CreateRealmUsecaseLogging\RealmRegistrationLoggingAspect.java
+==================================================
+package com.example.IAM_SERVER.Realm.Logging.CreateRealmUsecaseLogging;
+
+import org.aspectj.lang.JoinPoint;
+import org.aspectj.lang.annotation.AfterReturning;
+import org.aspectj.lang.annotation.AfterThrowing;
+import org.aspectj.lang.annotation.Aspect;
+import org.aspectj.lang.annotation.Before;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import org.springframework.stereotype.Component;
+
+@Aspect
+@Component
+public class RealmRegistrationLoggingAspect {
+
+    private static final Logger log =
+            LoggerFactory.getLogger(RealmRegistrationLoggingAspect.class);
+
+    @Before("@annotation(trackRealmRegistration)")
+    public void logRegistrationStarted(JoinPoint joinPoint) {
+
+        log.info(
+                "Starting realm registration. method={}",
+                joinPoint.getSignature().toShortString()
+        );
+    }
+
+    @AfterReturning("@annotation(trackRealmRegistration)")
+    public void logRegistrationSuccessful(JoinPoint joinPoint) {
+
+        log.info(
+                "Realm registered successfully. method={}",
+                joinPoint.getSignature().toShortString()
+        );
+    }
+
+    @AfterThrowing(
+            pointcut = "@annotation(trackRealmRegistration)",
+            throwing = "exception"
+    )
+    public void logRegistrationFailure(
+            JoinPoint joinPoint,
+            Throwable exception) {
+
+        log.error(
+                "Realm registration failed. method={}",
+                joinPoint.getSignature().toShortString(),
+                exception
+        );
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Realm\Logging\CreateRealmUsecaseLogging\TrackRealmRegistration.java
+==================================================
+package com.example.IAM_SERVER.Realm.Logging.CreateRealmUsecaseLogging;
+
+import java.lang.annotation.Documented;
+import java.lang.annotation.ElementType;
+import java.lang.annotation.Retention;
+import java.lang.annotation.RetentionPolicy;
+import java.lang.annotation.Target;
+
+@Target(ElementType.METHOD)
+@Retention(RetentionPolicy.RUNTIME)
+@Documented
+public @interface TrackRealmRegistration {
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Realm\Utility\DatabaseExceptionUtils.java
+==================================================
+package com.example.IAM_SERVER.Realm.Utility;
+
+import org.hibernate.exception.ConstraintViolationException;
+
+public final class DatabaseExceptionUtils {
+
+    private DatabaseExceptionUtils() {
+        // Prevent instantiation
+    }
+
+    public static boolean hasConstraintViolation(
+            Throwable exception,
+            String constraintName
+    ) {
+
+        Throwable cause = exception;
+
+        while (cause != null) {
+
+            if (cause instanceof ConstraintViolationException cve) {
+
+                return constraintName.equals(
+                        cve.getConstraintName()
+                );
+            }
+
+            cause = cause.getCause();
+        }
+
+        return false;
+    }
+}

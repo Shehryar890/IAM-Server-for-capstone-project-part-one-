@@ -1,0 +1,5 @@
+databaseChangeLog:
+  - include:
+      file: db/changelog/IdentitySchemaAttributeValidators/IdentitySchemaAttributeValidators-001-createtable.sql
+  - include:
+        file: db/changelog/IdentitySchemaAttributeValidators/IdentitySchemaAttributeValidators-001-modifytable.sql

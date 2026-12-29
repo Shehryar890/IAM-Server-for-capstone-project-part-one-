@@ -11,6 +11,24 @@ databaseChangeLog:
   - include:
       file: db/changelog/RealmsTable/RealmTable-master.yaml
   - include:
+      file: db/changelog/RealmProfileSchema/RealmProfileSchema-master.yaml
+  - include:
+      file: db/changelog/Identity/Identity-master.yaml
+  - include:
+      file: db/changelog/IdentitySchemaDataType/IdentitySchemaDataType-master.yaml
+  - include:
+      file: db/changelog/IdentitySchemaAttributeValidators/IdentitySchemaAttributeValidators-master.yaml
+  - include:
+      file: db/changelog/IdentityProfileValidatorDatatype/IdentityProfileValidatorDatatype-master.yaml
+  - include:
+      file: db/changelog/IdentitySchemaProfileAttribute/IdentitySchemaProfileAttribute-master.yaml
+  - include:
+      file: db/changelog/IdentityProfileAttributeValidation/IdentityProfileAttributeValidation-master.yaml
+  - include:
+      file: db/changelog/identity_profile_attribute/identity_profile_attribute-master.yaml
+  - include:
+      file: db/changelog/IdentityProfileUniqueAttribute/IdentityProfileUniqueAttribute-master.yaml
+  - include:
       file: db/changelog/Client/ClientTABLE-master.yaml
   - include:
       file: db/changelog/IdentityPermissions/IdentityPermissions-master.yaml

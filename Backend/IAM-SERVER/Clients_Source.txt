@@ -1,0 +1,5269 @@
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Clients\application\Services\CreateClientCommand.java
+==================================================
+package com.example.IAM_SERVER.Clients.application.Services;
+
+import com.example.IAM_SERVER.Clients.DTOS.Controller.ClientAuthenticationRequest;
+import com.example.IAM_SERVER.Clients.Domain.Model.Enum.ClientType;
+
+import java.util.List;
+import java.util.UUID;
+
+public record CreateClientCommand(
+        UUID realmId,
+        String clientId,
+        String name,
+        ClientType clientType,
+        List<String> redirectUris,
+        List<UUID> scopeIds,
+        UUID authenticationMethodId,
+        ClientAuthenticationRequest authenticationmethoddata
+) {}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Clients\application\Services\CreateClientService.java
+==================================================
+package com.example.IAM_SERVER.Clients.application.Services;
+
+import com.example.IAM_SERVER.Clients.Domain.Model.Entity.Client;
+import com.example.IAM_SERVER.Clients.Domain.Model.Entity.ClientRedirectUri;
+import com.example.IAM_SERVER.Clients.Domain.Model.Entity.ClientScope;
+import com.example.IAM_SERVER.Clients.Domain.Model.Entity.PrivateClientAuthentication;
+import com.example.IAM_SERVER.Clients.Domain.Model.Entity.OauthScope;
+import com.example.IAM_SERVER.Clients.Domain.Model.Enum.AuthMethodType;
+import com.example.IAM_SERVER.Clients.Domain.Model.Enum.ClientType;
+import com.example.IAM_SERVER.Clients.Domain.Model.valueobjects.RedirectUri;
+import com.example.IAM_SERVER.Clients.Domain.Exceptions.ClientDomainException;
+import com.example.IAM_SERVER.Clients.Domain.Exceptions.ClientResourceNotFoundException;
+import com.example.IAM_SERVER.Clients.Domain.port.in.web.CreateClientUseCase;
+import com.example.IAM_SERVER.Clients.Domain.port.out.Persistance.Client.*;
+import com.example.IAM_SERVER.Clients.application.Services.Factories.AuthMethodDomainFactory.AuthMethodFactory;
+import com.example.IAM_SERVER.Clients.application.Services.Factories.AuthMethodDomainFactory.AuthMethodFactorySelector;
+import com.example.IAM_SERVER.Clients.application.Services.Factories.AuthMethodDomainFactory.ClientAuthenticationMethod;
+import com.example.IAM_SERVER.Clients.application.Services.Factories.AuthMethodPersitorFactory.AuthMethodPersister;
+
+import com.example.IAM_SERVER.Clients.application.Services.Factories.AuthMethodPersitorFactory.AuthMethodPersisterSelector;
+import com.example.IAM_SERVER.Realm.Domain.Model.Realm;
+import com.example.IAM_SERVER.Realm.Domain.Port.Database.RealmDatabasePort;
+
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.UUID;
+import java.util.stream.Collectors;
+
+@Service
+@RequiredArgsConstructor
+public class CreateClientService implements CreateClientUseCase {
+
+    // Realm persistence
+    private final RealmDatabasePort realmDatabasePort;
+
+    // Client persistence
+    private final ClientRepositoryPort clientRepositoryPort;
+    private final ClientRedirectUriRepositoryPort clientRedirectUriRepositoryPort;
+    private final ClientScopeRepositoryPort clientScopeRepositoryPort;
+
+    // OAuth scope persistence
+    private final OauthScopeRepositoryPort oauthScopeRepositoryPort;
+
+    // Client authentication persistence
+    private final PrivateClientAuthenticationMethodRepositoryPort
+            privateClientAuthenticationMethodRepositoryPort;
+
+    private final PrivateClientAuthenticationRepositoryPort
+            privateClientAuthenticationRepositoryPort;
+
+    // Authentication factory selection
+    private final AuthMethodFactorySelector authMethodFactorySelector;
+
+    // Authentication persistence selection
+    private final AuthMethodPersisterSelector
+            authMethodPersisterSelector;
+
+
+    @Override
+    @Transactional
+    public Client execute(CreateClientCommand command) {
+
+        // 1. Fetch and validate Realm.
+
+        Realm realm = realmDatabasePort.findById(command.realmId())
+                .orElseThrow(() ->
+                        new ClientResourceNotFoundException(
+                                "CLIENT_REALM_NOT_FOUND",
+                                "Requested realm does not exist."
+                        )
+                );
+        if (!realm.isEnabled()) {
+            throw new ClientDomainException(
+                    "CLIENT_REALM_DISABLED",
+                    "Cannot create a client because the requested realm is disabled."
+            );
+        }
+
+        // Keep your Realm enabled-state validation here.
+        // If the realm is disabled, use ClientConflictException
+        // if your policy treats that state as a creation conflict.
+
+
+        // 2. Validate incoming scope IDs.
+
+        List<UUID> requestedScopeIds = command.scopeIds();
+
+        if (requestedScopeIds == null) {
+            throw new ClientDomainException(
+                    "CLIENT_SCOPE_IDS_NULL",
+                    "OAuth scope IDs cannot be null."
+            );
+        }
+
+        Set<UUID> uniqueScopeIds = new HashSet<>(requestedScopeIds);
+
+        if (uniqueScopeIds.size() != requestedScopeIds.size()) {
+            throw new ClientDomainException(
+                    "DUPLICATE_CLIENT_SCOPE_IDS",
+                    "Duplicate OAuth scope IDs are not allowed."
+            );
+        }
+
+
+        // 3. Fetch and validate requested OAuth scopes.
+
+        List<OauthScope> existingScopes = requestedScopeIds.isEmpty()
+                ? List.of()
+                : oauthScopeRepositoryPort.findAllByIds(requestedScopeIds);
+
+        Set<UUID> existingScopeIds = existingScopes.stream()
+                .map(OauthScope::getId)
+                .collect(Collectors.toSet());
+
+        if (!existingScopeIds.equals(uniqueScopeIds)) {
+            throw new ClientResourceNotFoundException(
+                    "CLIENT_OAUTH_SCOPE_NOT_FOUND",
+                    "One or more requested OAuth scopes do not exist."
+            );
+        }
+
+
+        // 4. Create and persist Client.
+
+        Client client = Client.create(
+                realm.getRealmId(),
+                command.clientId(),
+                command.name(),
+                command.clientType()
+        );
+
+        Client savedClient = clientRepositoryPort.save(client);
+
+        UUID savedClientId = savedClient.getId();
+
+
+        // 5. Create and persist Redirect URIs.
+
+        if (command.redirectUris() == null) {
+            throw new ClientDomainException(
+                    "CLIENT_REDIRECT_URIS_NULL",
+                    "Redirect URIs cannot be null."
+            );
+        }
+
+        List<ClientRedirectUri> redirectUris = command.redirectUris()
+                .stream()
+                .map(uri -> ClientRedirectUri.create(
+                        savedClientId,
+                        new RedirectUri(uri)
+                ))
+                .toList();
+
+        clientRedirectUriRepositoryPort.saveAll(redirectUris);
+
+
+        // 6. Create and persist ClientScope associations.
+
+        List<ClientScope> clientScopes = existingScopes.stream()
+                .map(scope -> ClientScope.create(
+                        savedClientId,
+                        scope.getId()
+                ))
+                .toList();
+
+        clientScopeRepositoryPort.saveAll(clientScopes);
+
+
+        // 7. Handle private-client authentication.
+
+        if (savedClient.getClientType() == ClientType.PRIVATE) {
+
+            UUID authenticationMethodId =
+                    command.authenticationMethodId();
+
+            if (authenticationMethodId == null) {
+                throw new ClientDomainException(
+                        "CLIENT_AUTH_METHOD_ID_NULL",
+                        "Authentication method ID is required for private clients."
+                );
+            }
+
+            // Find authentication method and obtain its type.
+
+            AuthMethodType authenticationMethodType =
+                    privateClientAuthenticationMethodRepositoryPort
+                            .findTypeById(authenticationMethodId)
+                            .orElseThrow(() ->
+                                    new ClientResourceNotFoundException(
+                                            "CLIENT_AUTH_METHOD_NOT_FOUND",
+                                            "Requested authentication method does not exist."
+                                    )
+                            );
+
+
+            // Create client-authentication association.
+
+            PrivateClientAuthentication authentication =
+                    PrivateClientAuthentication.create(
+                            savedClientId,
+                            authenticationMethodId
+                    );
+
+
+            // Persist association and obtain generated ID.
+
+            PrivateClientAuthentication savedAuthentication =
+                    privateClientAuthenticationRepositoryPort.save(authentication);
+
+
+            // Select factory.
+
+            AuthMethodFactory factory =
+                    authMethodFactorySelector.getFactory(
+                            authenticationMethodType
+                    );
+
+
+            // Create method-specific domain object.
+
+            ClientAuthenticationMethod authenticationConfiguration =
+                    factory.create(
+                            command.authenticationmethoddata(),
+                            savedAuthentication.getId()
+                    );
+
+
+            // Select persister.
+
+            AuthMethodPersister persister =
+                    authMethodPersisterSelector.getPersister(
+                            authenticationMethodType
+                    );
+
+
+            // Persist method-specific domain object.
+
+            persister.save(authenticationConfiguration);
+        }
+
+        return savedClient;
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Clients\application\Services\Factories\AuthMethodDomainFactory\AuthMethodCreationInput.java
+==================================================
+package com.example.IAM_SERVER.Clients.application.Services.Factories.AuthMethodDomainFactory;
+
+import com.example.IAM_SERVER.Clients.Domain.Model.Enum.ClientPublicKey;
+import com.example.IAM_SERVER.Clients.Domain.Model.valueobjects.SecretHash;
+
+import java.util.UUID;
+
+public record AuthMethodCreationInput(
+
+        // Public key authentication fields
+        String keyId,
+        UUID supportedAlgorithmId,
+        ClientPublicKey publicKey,
+
+        // Secret authentication fields
+        UUID clientAuthenticationId,
+        SecretHash secretHash
+
+) {
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Clients\application\Services\Factories\AuthMethodDomainFactory\AuthMethodFactory.java
+==================================================
+package com.example.IAM_SERVER.Clients.application.Services.Factories.AuthMethodDomainFactory;
+
+import com.example.IAM_SERVER.Clients.DTOS.Controller.ClientAuthenticationRequest;
+
+import java.util.UUID;
+
+public interface AuthMethodFactory {
+
+    ClientAuthenticationMethod create(
+            ClientAuthenticationRequest input,
+            UUID clientAuthenticationId
+    );
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Clients\application\Services\Factories\AuthMethodDomainFactory\AuthMethodFactorySelector.java
+==================================================
+package com.example.IAM_SERVER.Clients.application.Services.Factories.AuthMethodDomainFactory;
+
+
+import com.example.IAM_SERVER.Clients.Domain.Exceptions.ClientDomainException;
+import com.example.IAM_SERVER.Clients.Domain.Model.Enum.AuthMethodType;
+import org.springframework.stereotype.Component;
+
+@Component
+public final class AuthMethodFactorySelector {
+
+    private final ClientPublicKeyAuthMethodFactory publicKeyFactory;
+    private final SecretTokenAuthMethodFactory secretTokenFactory;
+
+    public AuthMethodFactorySelector(
+            ClientPublicKeyAuthMethodFactory publicKeyFactory,
+            SecretTokenAuthMethodFactory secretTokenFactory
+    ) {
+        this.publicKeyFactory = publicKeyFactory;
+        this.secretTokenFactory = secretTokenFactory;
+    }
+
+    public AuthMethodFactory getFactory(AuthMethodType type) {
+
+        if (type == AuthMethodType.PRIVATE_KEY_JWT) {
+            return publicKeyFactory;
+        }
+
+        if (type == AuthMethodType.CLIENT_SECRET_BASIC) {
+            return secretTokenFactory;
+        }
+
+        throw new ClientDomainException(
+                "Unsupported authentication method type"
+        );
+
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Clients\application\Services\Factories\AuthMethodDomainFactory\ClientAuthenticationMethod.java
+==================================================
+package com.example.IAM_SERVER.Clients.application.Services.Factories.AuthMethodDomainFactory;
+
+public interface ClientAuthenticationMethod {
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Clients\application\Services\Factories\AuthMethodDomainFactory\ClientPublicKeyAuthMethodFactory.java
+==================================================
+package com.example.IAM_SERVER.Clients.application.Services.Factories.AuthMethodDomainFactory;
+
+import com.example.IAM_SERVER.Clients.DTOS.Controller.ClientAuthenticationRequest;
+import com.example.IAM_SERVER.Clients.Domain.Exceptions.ClientDomainException;
+import com.example.IAM_SERVER.Clients.Domain.Model.Enum.ClientPublicKey;
+import com.example.IAM_SERVER.Clients.Domain.Model.Entity.ClientPublicKeyAuthentication;
+import com.example.IAM_SERVER.Clients.Domain.Model.Entity.ClientPublicKeySupportedAlgorithm;
+import com.example.IAM_SERVER.Clients.Domain.port.out.ClientPublicKeyAuthMethodPorts.ClientPublicKeyPemConverter;
+import com.example.IAM_SERVER.Clients.Domain.port.out.ClientPublicKeyAuthMethodPorts.ClientPublicKeyValidator;
+import com.example.IAM_SERVER.Clients.Domain.port.out.Persistance.Client.ClientPublicKeySupportedAlgorithmRepositoryPort;
+import org.springframework.stereotype.Component;
+
+import java.security.PublicKey;
+import java.util.UUID;
+@Component
+public final class ClientPublicKeyAuthMethodFactory
+        implements AuthMethodFactory {
+
+    private final ClientPublicKeySupportedAlgorithmRepositoryPort algorithmRepository;
+    private final ClientPublicKeyPemConverter pemConverter;
+    private final ClientPublicKeyValidator publicKeyValidator;
+
+    public ClientPublicKeyAuthMethodFactory(
+            ClientPublicKeySupportedAlgorithmRepositoryPort  algorithmRepository,
+            ClientPublicKeyPemConverter pemConverter,
+            ClientPublicKeyValidator publicKeyValidator
+    ) {
+        this.algorithmRepository = algorithmRepository;
+        this.pemConverter = pemConverter;
+        this.publicKeyValidator = publicKeyValidator;
+    }
+
+    @Override
+    public ClientAuthenticationMethod create(
+            ClientAuthenticationRequest input,
+            UUID clientAuthenticationId
+    ) {
+
+        validateInput(input);
+        validateClientAuthenticationId(clientAuthenticationId);
+        validatePublicKeyFields(input);
+
+        ClientPublicKeySupportedAlgorithm algorithm =
+                algorithmRepository.findById(input.supportedAlgorithmId())
+                        .orElseThrow(() ->
+                                new ClientDomainException(
+                                        "Supported algorithm does not exist"
+                                )
+                        );
+
+        PublicKey decodedKey =
+                pemConverter.decode(input.publicKeyPem());
+
+        ClientPublicKey clientPublicKey =
+                publicKeyValidator.validate(decodedKey, algorithm);
+
+        return ClientPublicKeyAuthentication.create(
+                clientAuthenticationId,
+                input.keyId(),
+                algorithm.getId(),
+                clientPublicKey
+        );
+    }
+
+    private void validateInput(ClientAuthenticationRequest input) {
+
+        if (input == null) {
+            throw new ClientDomainException(
+                    "Client authentication request cannot be null"
+            );
+        }
+    }
+
+    private void validateClientAuthenticationId(
+            UUID clientAuthenticationId
+    ) {
+
+        if (clientAuthenticationId == null) {
+            throw new ClientDomainException(
+                    "Client authentication ID cannot be null"
+            );
+        }
+    }
+
+    private void validatePublicKeyFields(ClientAuthenticationRequest input) {
+
+        if (input.keyId() == null
+                || input.supportedAlgorithmId() == null
+                || input.publicKeyPem() == null) {
+
+            throw new ClientDomainException(
+                    "Required public-key authentication fields cannot be null"
+            );
+        }
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Clients\application\Services\Factories\AuthMethodDomainFactory\SecretTokenAuthMethodFactory.java
+==================================================
+package com.example.IAM_SERVER.Clients.application.Services.Factories.AuthMethodDomainFactory;
+
+import com.example.IAM_SERVER.Clients.DTOS.Controller.ClientAuthenticationRequest;
+import com.example.IAM_SERVER.Clients.Domain.Exceptions.ClientDomainException;
+import com.example.IAM_SERVER.Clients.Domain.port.out.ClientSecretAuthPort.ClientSecretHasher;
+import com.example.IAM_SERVER.Clients.Domain.Model.Entity.SecretTokenAuthMethod;
+import com.example.IAM_SERVER.Clients.Domain.Model.valueobjects.SecretHash;
+import org.springframework.stereotype.Component;
+
+import java.util.UUID;
+@Component
+public final class SecretTokenAuthMethodFactory
+        implements AuthMethodFactory {
+
+    private final ClientSecretHasher secretHasher;
+
+    public SecretTokenAuthMethodFactory(
+            ClientSecretHasher secretHasher
+    ) {
+        this.secretHasher = secretHasher;
+    }
+
+    @Override
+    public ClientAuthenticationMethod create(
+            ClientAuthenticationRequest input,
+            UUID clientAuthenticationId
+    ) {
+
+        validateInput(input);
+        validateClientAuthenticationId(clientAuthenticationId);
+        validateSecret(input);
+
+        SecretHash secretHash = secretHasher.hash(input.secret());
+
+        return SecretTokenAuthMethod.create(
+                clientAuthenticationId,
+                secretHash
+        );
+    }
+
+    private void validateInput(ClientAuthenticationRequest input) {
+
+        if (input == null) {
+            throw new ClientDomainException(
+                    "Client authentication request cannot be null"
+            );
+        }
+    }
+
+    private void validateClientAuthenticationId(
+            UUID clientAuthenticationId
+    ) {
+
+        if (clientAuthenticationId == null) {
+            throw new ClientDomainException(
+                    "Client authentication ID cannot be null"
+            );
+        }
+    }
+
+    private void validateSecret(ClientAuthenticationRequest input) {
+
+        if (input.secret() == null || input.secret().isBlank()) {
+            throw new ClientDomainException(
+                    "Client secret is required"
+            );
+        }
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Clients\application\Services\Factories\AuthMethodPersitorFactory\AuthMethodPersister.java
+==================================================
+package com.example.IAM_SERVER.Clients.application.Services.Factories.AuthMethodPersitorFactory;
+
+import com.example.IAM_SERVER.Clients.application.Services.Factories.AuthMethodDomainFactory.ClientAuthenticationMethod;
+
+public interface AuthMethodPersister {
+
+    void save(ClientAuthenticationMethod authenticationMethod);
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Clients\application\Services\Factories\AuthMethodPersitorFactory\AuthMethodPersisterSelector.java
+==================================================
+package com.example.IAM_SERVER.Clients.application.Services.Factories.AuthMethodPersitorFactory;
+
+import com.example.IAM_SERVER.Clients.Domain.Model.Enum.AuthMethodType;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Component;
+
+@Component
+@RequiredArgsConstructor
+public class AuthMethodPersisterSelector {
+
+    private final PublicKeyAuthMethodPersister publicKeyPersister;
+    private final SecretTokenAuthMethodPersister secretTokenPersister;
+
+    public AuthMethodPersister getPersister(AuthMethodType type) {
+
+        return switch (type) {
+
+            case PRIVATE_KEY_JWT -> publicKeyPersister;
+
+            case CLIENT_SECRET_BASIC -> secretTokenPersister;
+        };
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Clients\application\Services\Factories\AuthMethodPersitorFactory\PublicKeyAuthMethodPersister.java
+==================================================
+package com.example.IAM_SERVER.Clients.application.Services.Factories.AuthMethodPersitorFactory;
+
+import com.example.IAM_SERVER.Clients.Domain.Exceptions.ClientDomainException;
+import com.example.IAM_SERVER.Clients.Domain.Model.Entity.ClientPublicKeyAuthentication;
+import com.example.IAM_SERVER.Clients.application.Services.Factories.AuthMethodDomainFactory.ClientAuthenticationMethod;
+
+import com.example.IAM_SERVER.Clients.Domain.port.out.Persistance.Client.ClientPublicKeyAuthenticationRepositoryPort;
+
+import lombok.RequiredArgsConstructor;
+
+import org.springframework.stereotype.Component;
+
+@Component
+@RequiredArgsConstructor
+public class PublicKeyAuthMethodPersister implements AuthMethodPersister {
+
+    private final ClientPublicKeyAuthenticationRepositoryPort repositoryPort;
+
+    @Override
+    public void save(ClientAuthenticationMethod authenticationMethod) {
+
+        if (!(authenticationMethod instanceof ClientPublicKeyAuthentication authentication)) {
+            throw new ClientDomainException(
+                    "Invalid authentication method. Expected public key authentication."
+            );
+        }
+
+        repositoryPort.save(authentication);
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Clients\application\Services\Factories\AuthMethodPersitorFactory\SecretTokenAuthMethodPersister.java
+==================================================
+package com.example.IAM_SERVER.Clients.application.Services.Factories.AuthMethodPersitorFactory;
+
+import com.example.IAM_SERVER.Clients.Domain.Exceptions.ClientDomainException;
+import com.example.IAM_SERVER.Clients.application.Services.Factories.AuthMethodDomainFactory.ClientAuthenticationMethod;
+import com.example.IAM_SERVER.Clients.Domain.Model.Entity.SecretTokenAuthMethod;
+
+import com.example.IAM_SERVER.Clients.Domain.port.out.Persistance.Client.SecretTokenAuthMethodRepositoryPort;
+
+import lombok.RequiredArgsConstructor;
+
+import org.springframework.stereotype.Component;
+
+@Component
+@RequiredArgsConstructor
+public class SecretTokenAuthMethodPersister implements AuthMethodPersister {
+
+    private final SecretTokenAuthMethodRepositoryPort repositoryPort;
+
+    @Override
+    public void save(ClientAuthenticationMethod authenticationMethod) {
+
+        if (!(authenticationMethod instanceof SecretTokenAuthMethod authentication)) {
+            throw new ClientDomainException(
+                    "Invalid authentication method. Expected secret token authentication."
+            );
+        }
+
+        repositoryPort.save(authentication);
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Clients\Domain\Exceptions\ClientConflictException.java
+==================================================
+package com.example.IAM_SERVER.Clients.Domain.Exceptions;
+
+import com.example.IAM_SERVER.GlobalErrorHandling.GlobalExceptions.ConflictException;
+
+public class ClientConflictException extends ConflictException {
+
+    public ClientConflictException(String errorCode, String message) {
+        super(errorCode, message);
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Clients\Domain\Exceptions\ClientDomainException.java
+==================================================
+package com.example.IAM_SERVER.Clients.Domain.Exceptions;
+
+import com.example.IAM_SERVER.GlobalErrorHandling.GlobalExceptions.BadRequestException;
+
+public class ClientDomainException extends BadRequestException {
+
+    public ClientDomainException(String errorCode, String message) {
+        super(errorCode, message);
+    }
+    public ClientDomainException(String message) {
+        super("CLIENT_VALIDATION_FAILED", message);
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Clients\Domain\Exceptions\ClientResourceNotFoundException.java
+==================================================
+package com.example.IAM_SERVER.Clients.Domain.Exceptions;
+
+import com.example.IAM_SERVER.GlobalErrorHandling.GlobalExceptions.NotFoundException;
+
+public class ClientResourceNotFoundException extends NotFoundException {
+
+    public ClientResourceNotFoundException(String errorCode, String message) {
+        super(errorCode, message);
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Clients\Domain\Exceptions\InvalidCertificateFingerprintException.java
+==================================================
+
+package com.example.IAM_SERVER.Clients.Domain.Exceptions;
+
+public class InvalidCertificateFingerprintException extends RuntimeException {
+
+    public InvalidCertificateFingerprintException(String message) {
+        super(message);
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Clients\Domain\Exceptions\InvalidCertificatePemException.java
+==================================================
+
+package com.example.IAM_SERVER.Clients.Domain.Exceptions;
+
+public class InvalidCertificatePemException extends RuntimeException {
+
+    public InvalidCertificatePemException(String message) {
+        super(message);
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Clients\Domain\Exceptions\InvalidClientScopeException.java
+==================================================
+package com.example.IAM_SERVER.Clients.Domain.Exceptions;
+
+public class InvalidClientScopeException extends RuntimeException {
+
+    public InvalidClientScopeException(String message) {
+        super(message);
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Clients\Domain\Exceptions\InvalidOauthScopeException.java
+==================================================
+package com.example.IAM_SERVER.Clients.Domain.Exceptions;
+
+public class InvalidOauthScopeException extends RuntimeException {
+
+    public InvalidOauthScopeException(String message) {
+        super(message);
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Clients\Domain\Exceptions\InvalidPrivateClientAuthenticationException.java
+==================================================
+package com.example.IAM_SERVER.Clients.Domain.Exceptions;
+
+public final class InvalidPrivateClientAuthenticationException
+        extends RuntimeException {
+
+    public InvalidPrivateClientAuthenticationException(String message) {
+        super(message);
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Clients\Domain\Exceptions\InvalidPrivateClientAuthenticationMethodException.java
+==================================================
+
+package com.example.IAM_SERVER.Clients.Domain.Exceptions;
+
+public final class InvalidPrivateClientAuthenticationMethodException
+        extends RuntimeException {
+
+    public InvalidPrivateClientAuthenticationMethodException(String message) {
+        super(message);
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Clients\Domain\Exceptions\InvalidRedirectUriException.java
+==================================================
+package com.example.IAM_SERVER.Clients.Domain.Exceptions;
+
+public class InvalidRedirectUriException extends RuntimeException {
+
+    public InvalidRedirectUriException(String message) {
+        super(message);
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Clients\Domain\Exceptions\InvalidSecretTokenAuthMethodException.java
+==================================================
+package com.example.IAM_SERVER.Clients.Domain.Exceptions;
+
+public final class InvalidSecretTokenAuthMethodException
+        extends RuntimeException {
+
+    public InvalidSecretTokenAuthMethodException(String message) {
+        super(message);
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Clients\Domain\Exceptions\InvalidTlsAuthMethodException.java
+==================================================
+package com.example.IAM_SERVER.Clients.Domain.Exceptions;
+
+public class InvalidTlsAuthMethodException extends RuntimeException {
+
+    public InvalidTlsAuthMethodException(String message) {
+        super(message);
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Clients\Domain\Exceptions\InvalidTrustedCertificateException.java
+==================================================
+
+package com.example.IAM_SERVER.Clients.Domain.Exceptions;
+
+public class InvalidTrustedCertificateException extends RuntimeException {
+
+    public InvalidTrustedCertificateException(String message) {
+        super(message);
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Clients\Domain\Model\Entity\Client.java
+==================================================
+package com.example.IAM_SERVER.Clients.Domain.Model.Entity;
+
+import com.example.IAM_SERVER.Clients.Domain.Exceptions.ClientDomainException;
+import com.example.IAM_SERVER.Clients.Domain.Model.Enum.ClientType;
+
+import java.time.Instant;
+import java.util.UUID;
+
+public class Client {
+
+    // Identity
+    private final UUID id;
+    private final UUID realmId;
+
+    // Client properties
+    private String clientId;
+    private String name;
+    private ClientType clientType;
+
+    // Timestamps
+    private final Instant createdAt;
+    private final Instant updatedAt;
+
+    private Client(
+            UUID id,
+            UUID realmId,
+            String clientId,
+            String name,
+            ClientType clientType,
+            Instant createdAt,
+            Instant updatedAt
+    ) {
+
+        if (realmId == null) {
+            throw new ClientDomainException(
+                    "CLIENT_VALIDATION_FAILED",
+                    "Realm ID cannot be null."
+            );
+        }
+
+        this.id = id;
+        this.realmId = realmId;
+
+        setClientId(clientId);
+        setName(name);
+        setClientType(clientType);
+
+        this.createdAt = createdAt;
+        this.updatedAt = updatedAt;
+    }
+
+    // Factory method
+
+    public static Client create(
+            UUID realmId,
+            String clientId,
+            String name,
+            ClientType clientType
+    ) {
+
+        return new Client(
+                null,
+                realmId,
+                clientId,
+                name,
+                clientType,
+                null,
+                null
+        );
+    }
+
+    // Reconstitution
+
+    public static Client reconstitute(
+            UUID id,
+            UUID realmId,
+            String clientId,
+            String name,
+            ClientType clientType,
+            Instant createdAt,
+            Instant updatedAt
+    ) {
+
+        if (id == null) {
+            throw new ClientDomainException(
+                    "CLIENT_VALIDATION_FAILED",
+                    "Client ID cannot be null."
+            );
+        }
+
+        if (createdAt == null || updatedAt == null) {
+            throw new ClientDomainException(
+                    "CLIENT_VALIDATION_FAILED",
+                    "Client timestamps cannot be null."
+            );
+        }
+
+        return new Client(
+                id,
+                realmId,
+                clientId,
+                name,
+                clientType,
+                createdAt,
+                updatedAt
+        );
+    }
+
+    // Business behavior
+
+    public void rename(String name) {
+        setName(name);
+    }
+
+    public void changeClientType(ClientType clientType) {
+        setClientType(clientType);
+    }
+
+    // Private validations
+
+    private void setClientId(String clientId) {
+
+        if (clientId == null || clientId.isBlank()) {
+            throw new ClientDomainException(
+                    "CLIENT_VALIDATION_FAILED",
+                    "Client ID cannot be empty."
+            );
+        }
+
+        if (clientId.length() > 100) {
+            throw new ClientDomainException(
+                    "CLIENT_VALIDATION_FAILED",
+                    "Client ID cannot exceed 100 characters."
+            );
+        }
+
+        this.clientId = clientId;
+    }
+
+    private void setName(String name) {
+
+        if (name == null || name.isBlank()) {
+            throw new ClientDomainException(
+                    "CLIENT_VALIDATION_FAILED",
+                    "Client name cannot be empty."
+            );
+        }
+
+        if (name.length() > 150) {
+            throw new ClientDomainException(
+                    "CLIENT_VALIDATION_FAILED",
+                    "Client name cannot exceed 150 characters."
+            );
+        }
+
+        this.name = name;
+    }
+
+    private void setClientType(ClientType clientType) {
+
+        if (clientType == null) {
+            throw new ClientDomainException(
+                    "CLIENT_VALIDATION_FAILED",
+                    "Client type cannot be null."
+            );
+        }
+
+        this.clientType = clientType;
+    }
+
+    // Getters
+
+    public UUID getId() {
+        return id;
+    }
+
+    public UUID getRealmId() {
+        return realmId;
+    }
+
+    public String getClientId() {
+        return clientId;
+    }
+
+    public String getName() {
+        return name;
+    }
+
+    public ClientType getClientType() {
+        return clientType;
+    }
+
+    public Instant getCreatedAt() {
+        return createdAt;
+    }
+
+    public Instant getUpdatedAt() {
+        return updatedAt;
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Clients\Domain\Model\Entity\ClientPublicKeyAuthentication.java
+==================================================
+package com.example.IAM_SERVER.Clients.Domain.Model.Entity;
+
+import com.example.IAM_SERVER.Clients.Domain.Exceptions.ClientDomainException;
+import com.example.IAM_SERVER.Clients.Domain.Model.Enum.ClientPublicKey;
+import com.example.IAM_SERVER.Clients.application.Services.Factories.AuthMethodDomainFactory.ClientAuthenticationMethod;
+
+import java.util.UUID;
+
+public final class ClientPublicKeyAuthentication implements ClientAuthenticationMethod {
+
+    // Properties
+    private final String keyId;
+    private final UUID clientAuthenticationId;
+    private final UUID supportedAlgorithmId;
+    private final ClientPublicKey publicKey;
+
+    private ClientPublicKeyAuthentication(
+            String keyId,
+            UUID clientAuthenticationId,
+            UUID supportedAlgorithmId,
+            ClientPublicKey publicKey
+    ) {
+        this.keyId = validateKeyId(keyId);
+        this.clientAuthenticationId = validateClientAuthenticationId(clientAuthenticationId);
+        this.supportedAlgorithmId = validateSupportedAlgorithmId(supportedAlgorithmId);
+        this.publicKey = validatePublicKey(publicKey);
+    }
+
+    // Factory method
+    public static ClientPublicKeyAuthentication create(
+            UUID clientAuthenticationId,
+            String keyId,
+            UUID supportedAlgorithmId,
+            ClientPublicKey publicKey
+    ) {
+        return new ClientPublicKeyAuthentication(
+                keyId,
+                clientAuthenticationId,
+                supportedAlgorithmId,
+                publicKey
+        );
+    }
+
+    // Reconstitution
+    public static ClientPublicKeyAuthentication reconstitute(
+            String keyId,
+            UUID clientAuthenticationId,
+            UUID supportedAlgorithmId,
+            ClientPublicKey publicKey
+    ) {
+        return new ClientPublicKeyAuthentication(
+                keyId,
+                clientAuthenticationId,
+                supportedAlgorithmId,
+                publicKey
+        );
+    }
+
+    // Private validations
+
+    private static String validateKeyId(String keyId) {
+
+        if (keyId == null || keyId.isBlank()) {
+            throw new ClientDomainException(
+                    "CLIENT_VALIDATION_FAILED",
+                    "Key ID cannot be empty."
+            );
+        }
+
+        String normalizedKeyId = keyId.trim();
+
+        if (normalizedKeyId.length() > 100) {
+            throw new ClientDomainException(
+                    "CLIENT_VALIDATION_FAILED",
+                    "Key ID cannot exceed 100 characters."
+            );
+        }
+
+        return normalizedKeyId;
+    }
+
+    private static UUID validateClientAuthenticationId(
+            UUID clientAuthenticationId
+    ) {
+
+        if (clientAuthenticationId == null) {
+            throw new ClientDomainException(
+                    "CLIENT_VALIDATION_FAILED",
+                    "Client authentication ID cannot be null."
+            );
+        }
+
+        return clientAuthenticationId;
+    }
+
+    private static UUID validateSupportedAlgorithmId(
+            UUID supportedAlgorithmId
+    ) {
+
+        if (supportedAlgorithmId == null) {
+            throw new ClientDomainException(
+                    "CLIENT_VALIDATION_FAILED",
+                    "Supported algorithm ID cannot be null."
+            );
+        }
+
+        return supportedAlgorithmId;
+    }
+
+    private static ClientPublicKey validatePublicKey(
+            ClientPublicKey publicKey
+    ) {
+
+        if (publicKey == null) {
+            throw new ClientDomainException(
+                    "CLIENT_VALIDATION_FAILED",
+                    "Public key cannot be null."
+            );
+        }
+
+        return publicKey;
+    }
+
+    // Getters
+
+    public String getKeyId() {
+        return keyId;
+    }
+
+    public UUID getClientAuthenticationId() {
+        return clientAuthenticationId;
+    }
+
+    public UUID getSupportedAlgorithmId() {
+        return supportedAlgorithmId;
+    }
+
+    public ClientPublicKey getPublicKey() {
+        return publicKey;
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Clients\Domain\Model\Entity\ClientPublicKeySupportedAlgorithm.java
+==================================================
+
+package com.example.IAM_SERVER.Clients.Domain.Model.Entity;
+
+import com.example.IAM_SERVER.Clients.Domain.Exceptions.ClientDomainException;
+
+import java.util.UUID;
+
+public class ClientPublicKeySupportedAlgorithm {
+
+    private final UUID id;
+    private final String code;
+    private final String description;
+
+    private ClientPublicKeySupportedAlgorithm(
+            UUID id,
+            String code,
+            String description
+    ) {
+        this.id = validateId(id);
+        this.code = validateCode(code);
+        this.description = validateDescription(description);
+    }
+
+    public static ClientPublicKeySupportedAlgorithm reconstitute(
+            UUID id,
+            String code,
+            String description
+    ) {
+        return new ClientPublicKeySupportedAlgorithm(
+                id,
+                code,
+                description
+        );
+    }
+
+    private UUID validateId(UUID id) {
+        if (id == null) {
+            throw new ClientDomainException(
+                    "Supported algorithm ID cannot be null"
+            );
+        }
+
+        return id;
+    }
+
+    private String validateCode(String code) {
+        if (code == null || code.isBlank()) {
+            throw new ClientDomainException(
+                    "Algorithm code cannot be empty"
+            );
+        }
+
+        if (code.length() > 20) {
+            throw new ClientDomainException(
+                    "Algorithm code cannot exceed 20 characters"
+            );
+        }
+
+        return code;
+    }
+
+    private String validateDescription(String description) {
+        if (description == null || description.isBlank()) {
+            throw new ClientDomainException(
+                    "Algorithm description cannot be empty"
+            );
+        }
+
+        if (description.length() > 255) {
+            throw new ClientDomainException(
+                    "Algorithm description cannot exceed 255 characters"
+            );
+        }
+
+        return description;
+    }
+
+    public UUID getId() {
+        return id;
+    }
+
+    public String getCode() {
+        return code;
+    }
+
+    public String getDescription() {
+        return description;
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Clients\Domain\Model\Entity\ClientRedirectUri.java
+==================================================
+package com.example.IAM_SERVER.Clients.Domain.Model.Entity;
+
+import com.example.IAM_SERVER.Clients.Domain.Exceptions.ClientDomainException;
+import com.example.IAM_SERVER.Clients.Domain.Model.valueobjects.RedirectUri;
+
+import java.time.Instant;
+import java.util.UUID;
+
+public final class ClientRedirectUri {
+
+    private final UUID id;
+    private final UUID clientId;
+    private final RedirectUri redirectUri;
+    private final Instant createdAt;
+    private final Instant updatedAt;
+
+    private ClientRedirectUri(
+            UUID id,
+            UUID clientId,
+            RedirectUri redirectUri,
+            Instant createdAt,
+            Instant updatedAt
+    ) {
+        this.id = id;
+        this.clientId = validateClientId(clientId);
+        this.redirectUri = validateRedirectUri(redirectUri);
+        this.createdAt = createdAt;
+        this.updatedAt = updatedAt;
+    }
+
+    // Creates a new client redirect URI.
+    public static ClientRedirectUri create(
+            UUID clientId,
+            RedirectUri redirectUri
+    ) {
+        return new ClientRedirectUri(
+                null,
+                clientId,
+                redirectUri,
+                null,
+                null
+        );
+    }
+
+    // Reconstructs an existing client redirect URI from persistence.
+    public static ClientRedirectUri reconstitute(
+            UUID id,
+            UUID clientId,
+            RedirectUri redirectUri,
+            Instant createdAt,
+            Instant updatedAt
+    ) {
+
+        if (id == null) {
+            throw new ClientDomainException(
+                    "CLIENT_VALIDATION_FAILED",
+                    "Client redirect URI ID cannot be null."
+            );
+        }
+
+        if (createdAt == null || updatedAt == null) {
+            throw new ClientDomainException(
+                    "CLIENT_VALIDATION_FAILED",
+                    "Creation and update timestamps cannot be null."
+            );
+        }
+
+        return new ClientRedirectUri(
+                id,
+                clientId,
+                redirectUri,
+                createdAt,
+                updatedAt
+        );
+    }
+
+    // Validates the associated client ID.
+    private UUID validateClientId(UUID clientId) {
+
+        if (clientId == null) {
+            throw new ClientDomainException(
+                    "CLIENT_VALIDATION_FAILED",
+                    "Client ID cannot be null."
+            );
+        }
+
+        return clientId;
+    }
+
+    // Validates the redirect URI value object.
+    private RedirectUri validateRedirectUri(RedirectUri redirectUri) {
+
+        if (redirectUri == null) {
+            throw new ClientDomainException(
+                    "CLIENT_VALIDATION_FAILED",
+                    "Redirect URI cannot be null."
+            );
+        }
+
+        return redirectUri;
+    }
+
+    // Getters
+
+    public UUID getId() {
+        return id;
+    }
+
+    public UUID getClientId() {
+        return clientId;
+    }
+
+    public RedirectUri getRedirectUri() {
+        return redirectUri;
+    }
+
+    public Instant getCreatedAt() {
+        return createdAt;
+    }
+
+    public Instant getUpdatedAt() {
+        return updatedAt;
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Clients\Domain\Model\Entity\ClientScope.java
+==================================================
+package com.example.IAM_SERVER.Clients.Domain.Model.Entity;
+
+import com.example.IAM_SERVER.Clients.Domain.Exceptions.InvalidClientScopeException;
+
+import java.time.Instant;
+import java.util.UUID;
+
+public final class ClientScope {
+
+    private final UUID id;
+    private final UUID clientId;
+    private final UUID scopeId;
+    private final Instant createdAt;
+
+    private ClientScope(
+            UUID id,
+            UUID clientId,
+            UUID scopeId,
+            Instant createdAt
+    ) {
+        this.id = id;
+        this.clientId = validateId(clientId, "Client ID");
+        this.scopeId = validateId(scopeId, "OAuth scope ID");
+        this.createdAt = createdAt;
+    }
+
+    // Create a new association before persistence
+    public static ClientScope create(
+            UUID clientId,
+            UUID scopeId
+    ) {
+        return new ClientScope(
+                null,
+                clientId,
+                scopeId,
+                null
+        );
+    }
+
+    // Reconstruct an existing association
+    public static ClientScope reconstitute(
+            UUID id,
+            UUID clientId,
+            UUID scopeId,
+            Instant createdAt
+    ) {
+        if (id == null) {
+            throw new InvalidClientScopeException(
+                    "Client scope ID cannot be null."
+            );
+        }
+
+        if (createdAt == null) {
+            throw new InvalidClientScopeException(
+                    "Client scope creation timestamp cannot be null."
+            );
+        }
+
+        return new ClientScope(
+                id,
+                clientId,
+                scopeId,
+                createdAt
+        );
+    }
+
+    // Validations
+    private static UUID validateId(UUID id, String fieldName) {
+        if (id == null) {
+            throw new InvalidClientScopeException(
+                    fieldName + " cannot be null."
+            );
+        }
+
+        return id;
+    }
+
+    // Getters
+    public UUID getId() {
+        return id;
+    }
+
+    public UUID getClientId() {
+        return clientId;
+    }
+
+    public UUID getScopeId() {
+        return scopeId;
+    }
+
+    public Instant getCreatedAt() {
+        return createdAt;
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Clients\Domain\Model\Entity\OauthScope.java
+==================================================
+package com.example.IAM_SERVER.Clients.Domain.Model.Entity;
+
+import com.example.IAM_SERVER.Clients.Domain.Exceptions.InvalidOauthScopeException;
+
+import java.time.Instant;
+import java.util.UUID;
+
+public final class OauthScope {
+
+    private final UUID id;
+    private String code;
+    private String description;
+    private final Instant createdAt;
+
+    private OauthScope(
+            UUID id,
+            String code,
+            String description,
+            Instant createdAt
+    ) {
+        if (id == null) {
+            throw new InvalidOauthScopeException(
+                    "OAuth scope ID cannot be null."
+            );
+        }
+
+        if (createdAt == null) {
+            throw new InvalidOauthScopeException(
+                    "OAuth scope creation timestamp cannot be null."
+            );
+        }
+
+        this.id = id;
+        this.code = validateCode(code);
+        this.description = validateDescription(description);
+        this.createdAt = createdAt;
+    }
+
+    // Create a new OAuth scope
+    public static OauthScope create(
+            String code,
+            String description
+    ) {
+        return new OauthScope(
+                UUID.randomUUID(),
+                code,
+                description,
+                Instant.now()
+        );
+    }
+
+    // Reconstruct an existing OAuth scope
+    public static OauthScope reconstitute(
+            UUID id,
+            String code,
+            String description,
+            Instant createdAt
+    ) {
+        return new OauthScope(
+                id,
+                code,
+                description,
+                createdAt
+        );
+    }
+
+    // Setters
+    public void setCode(String code) {
+        this.code = validateCode(code);
+    }
+
+    public void setDescription(String description) {
+        this.description = validateDescription(description);
+    }
+
+    // Validations
+    private static String validateCode(String code) {
+        if (code == null || code.isBlank()) {
+            throw new InvalidOauthScopeException(
+                    "OAuth scope code cannot be null or blank."
+            );
+        }
+
+        if (!code.equals(code.trim())) {
+            throw new InvalidOauthScopeException(
+                    "OAuth scope code cannot contain leading or trailing whitespace."
+            );
+        }
+
+        if (code.length() > 100) {
+            throw new InvalidOauthScopeException(
+                    "OAuth scope code cannot exceed 100 characters."
+            );
+        }
+
+        return code;
+    }
+
+    private static String validateDescription(String description) {
+        if (description == null || description.isBlank()) {
+            throw new InvalidOauthScopeException(
+                    "OAuth scope description cannot be null or blank."
+            );
+        }
+
+        if (!description.equals(description.trim())) {
+            throw new InvalidOauthScopeException(
+                    "OAuth scope description cannot contain leading or trailing whitespace."
+            );
+        }
+
+        if (description.length() > 255) {
+            throw new InvalidOauthScopeException(
+                    "OAuth scope description cannot exceed 255 characters."
+            );
+        }
+
+        return description;
+    }
+
+    // Getters
+    public UUID getId() {
+        return id;
+    }
+
+    public String getCode() {
+        return code;
+    }
+
+    public String getDescription() {
+        return description;
+    }
+
+    public Instant getCreatedAt() {
+        return createdAt;
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Clients\Domain\Model\Entity\PrivateClientAuthentication.java
+==================================================
+package com.example.IAM_SERVER.Clients.Domain.Model.Entity;
+
+import com.example.IAM_SERVER.Clients.Domain.Exceptions.InvalidPrivateClientAuthenticationException;
+
+import java.time.Instant;
+import java.util.UUID;
+
+public final class PrivateClientAuthentication {
+
+    private final UUID id;
+    private final UUID clientId;
+    private final UUID authenticationMethodId;
+    private final Instant createdAt;
+
+    private PrivateClientAuthentication(
+            UUID id,
+            UUID clientId,
+            UUID authenticationMethodId,
+            Instant createdAt
+    ) {
+        this.id = id;
+        this.clientId = validateId(clientId, "Client ID");
+        this.authenticationMethodId =
+                validateId(authenticationMethodId, "Authentication method ID");
+        this.createdAt = createdAt;
+    }
+
+    // Create a new, not-yet-persisted configuration.
+    public static PrivateClientAuthentication create(
+            UUID clientId,
+            UUID authenticationMethodId
+    ) {
+        return new PrivateClientAuthentication(
+                null,
+                clientId,
+                authenticationMethodId,
+                null
+        );
+    }
+
+    // Reconstruct an existing configuration from persistence.
+    public static PrivateClientAuthentication reconstitute(
+            UUID id,
+            UUID clientId,
+            UUID authenticationMethodId,
+            Instant createdAt
+    ) {
+        if (id == null) {
+            throw new InvalidPrivateClientAuthenticationException(
+                    "Private client authentication ID cannot be null."
+            );
+        }
+
+        if (createdAt == null) {
+            throw new InvalidPrivateClientAuthenticationException(
+                    "Creation timestamp cannot be null."
+            );
+        }
+
+        return new PrivateClientAuthentication(
+                id,
+                clientId,
+                authenticationMethodId,
+                createdAt
+        );
+    }
+
+    private static UUID validateId(UUID id, String fieldName) {
+        if (id == null) {
+            throw new InvalidPrivateClientAuthenticationException(
+                    fieldName + " cannot be null."
+            );
+        }
+
+        return id;
+    }
+
+    public UUID getId() {
+        return id;
+    }
+
+    public UUID getClientId() {
+        return clientId;
+    }
+
+    public UUID getAuthenticationMethodId() {
+        return authenticationMethodId;
+    }
+
+    public Instant getCreatedAt() {
+        return createdAt;
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Clients\Domain\Model\Entity\PrivateClientAuthenticationMethod.java
+==================================================
+package com.example.IAM_SERVER.Clients.Domain.Model.Entity;
+
+
+import com.example.IAM_SERVER.Clients.Domain.Exceptions.InvalidPrivateClientAuthenticationMethodException;
+
+import java.time.Instant;
+import java.util.UUID;
+
+public final class PrivateClientAuthenticationMethod {
+
+    private final UUID id;
+    private final String code;
+    private final String description;
+    private final Instant createdAt;
+    private final Instant updatedAt;
+
+    private PrivateClientAuthenticationMethod(
+            UUID id,
+            String code,
+            String description,
+            Instant createdAt,
+            Instant updatedAt
+    ) {
+        this.id = validateId(id);
+        this.code = validateCode(code);
+        this.description = validateDescription(description);
+        this.createdAt = validateTimestamp(createdAt, "Creation timestamp");
+        this.updatedAt = validateTimestamp(updatedAt, "Update timestamp");
+    }
+
+    public static PrivateClientAuthenticationMethod reconstitute(
+            UUID id,
+            String code,
+            String description,
+            Instant createdAt,
+            Instant updatedAt
+    ) {
+        return new PrivateClientAuthenticationMethod(
+                id,
+                code,
+                description,
+                createdAt,
+                updatedAt
+        );
+    }
+
+    private static UUID validateId(UUID id) {
+        if (id == null) {
+            throw new InvalidPrivateClientAuthenticationMethodException(
+                    "Authentication method ID cannot be null."
+            );
+        }
+        return id;
+    }
+
+    private static String validateCode(String code) {
+        if (code == null || code.isBlank()) {
+            throw new InvalidPrivateClientAuthenticationMethodException(
+                    "Authentication method code cannot be null or blank."
+            );
+        }
+
+        if (!code.equals(code.trim())) {
+            throw new InvalidPrivateClientAuthenticationMethodException(
+                    "Authentication method code cannot contain leading or trailing whitespace."
+            );
+        }
+
+        if (code.length() > 100) {
+            throw new InvalidPrivateClientAuthenticationMethodException(
+                    "Authentication method code cannot exceed 100 characters."
+            );
+        }
+
+        return code;
+    }
+
+    private static String validateDescription(String description) {
+        if (description == null || description.isBlank()) {
+            throw new InvalidPrivateClientAuthenticationMethodException(
+                    "Authentication method description cannot be null or blank."
+            );
+        }
+
+        if (!description.equals(description.trim())) {
+            throw new InvalidPrivateClientAuthenticationMethodException(
+                    "Authentication method description cannot contain leading or trailing whitespace."
+            );
+        }
+
+        if (description.length() > 255) {
+            throw new InvalidPrivateClientAuthenticationMethodException(
+                    "Authentication method description cannot exceed 255 characters."
+            );
+        }
+
+        return description;
+    }
+
+    private static Instant validateTimestamp(Instant timestamp, String fieldName) {
+        if (timestamp == null) {
+            throw new InvalidPrivateClientAuthenticationMethodException(
+                    fieldName + " cannot be null."
+            );
+        }
+
+        return timestamp;
+    }
+
+    public UUID getId() {
+        return id;
+    }
+
+    public String getCode() {
+        return code;
+    }
+
+    public String getDescription() {
+        return description;
+    }
+
+    public Instant getCreatedAt() {
+        return createdAt;
+    }
+
+    public Instant getUpdatedAt() {
+        return updatedAt;
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Clients\Domain\Model\Entity\SecretTokenAuthMethod.java
+==================================================
+package com.example.IAM_SERVER.Clients.Domain.Model.Entity;
+
+import com.example.IAM_SERVER.Clients.Domain.Exceptions.InvalidSecretTokenAuthMethodException;
+import com.example.IAM_SERVER.Clients.application.Services.Factories.AuthMethodDomainFactory.ClientAuthenticationMethod;
+import com.example.IAM_SERVER.Clients.Domain.Model.valueobjects.SecretHash;
+
+import java.time.Instant;
+import java.util.UUID;
+
+public final class SecretTokenAuthMethod implements ClientAuthenticationMethod {
+
+    private final UUID id;
+    private final UUID clientAuthenticationId;
+    private final SecretHash secretHash;
+    private final Instant createdAt;
+    private final Instant updatedAt;
+
+    private SecretTokenAuthMethod(
+            UUID id,
+            UUID clientAuthenticationId,
+            SecretHash secretHash,
+            Instant createdAt,
+            Instant updatedAt
+    ) {
+        this.id = id;
+        this.clientAuthenticationId =
+                validateClientAuthenticationId(clientAuthenticationId);
+        this.secretHash = validateSecretHash(secretHash);
+        this.createdAt = createdAt;
+        this.updatedAt = updatedAt;
+    }
+
+    public static SecretTokenAuthMethod create(
+            UUID clientAuthenticationId,
+            SecretHash secretHash
+    ) {
+        return new SecretTokenAuthMethod(
+                null,
+                clientAuthenticationId,
+                secretHash,
+                null,
+                null
+        );
+    }
+
+    public static SecretTokenAuthMethod reconstitute(
+            UUID id,
+            UUID clientAuthenticationId,
+            SecretHash secretHash,
+            Instant createdAt,
+            Instant updatedAt
+    ) {
+        if (id == null) {
+            throw new InvalidSecretTokenAuthMethodException(
+                    "Secret token authentication ID cannot be null."
+            );
+        }
+
+        if (createdAt == null) {
+            throw new InvalidSecretTokenAuthMethodException(
+                    "Secret token creation timestamp cannot be null."
+            );
+        }
+
+        if (updatedAt == null) {
+            throw new InvalidSecretTokenAuthMethodException(
+                    "Secret token update timestamp cannot be null."
+            );
+        }
+
+        return new SecretTokenAuthMethod(
+                id,
+                clientAuthenticationId,
+                secretHash,
+                createdAt,
+                updatedAt
+        );
+    }
+
+    private static UUID validateClientAuthenticationId(UUID id) {
+        if (id == null) {
+            throw new InvalidSecretTokenAuthMethodException(
+                    "Client authentication ID cannot be null."
+            );
+        }
+
+        return id;
+    }
+
+    private static SecretHash validateSecretHash(SecretHash secretHash) {
+        if (secretHash == null) {
+            throw new InvalidSecretTokenAuthMethodException(
+                    "Secret hash cannot be null."
+            );
+        }
+
+        return secretHash;
+    }
+
+    public UUID getId() {
+        return id;
+    }
+
+    public UUID getClientAuthenticationId() {
+        return clientAuthenticationId;
+    }
+
+    public SecretHash getSecretHash() {
+        return secretHash;
+    }
+
+    public Instant getCreatedAt() {
+        return createdAt;
+    }
+
+    public Instant getUpdatedAt() {
+        return updatedAt;
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Clients\Domain\Model\Enum\AuthMethodType.java
+==================================================
+package com.example.IAM_SERVER.Clients.Domain.Model.Enum;
+
+public enum AuthMethodType {
+
+    PRIVATE_KEY_JWT("private_key_jwt"),
+    CLIENT_SECRET_BASIC("client_secret_basic");
+
+    private final String code;
+
+    AuthMethodType(String code) {
+        this.code = code;
+    }
+
+    public String getCode() {
+        return code;
+    }
+
+    public static AuthMethodType fromCode(String code) {
+
+        if (code == null || code.isBlank()) {
+            throw new IllegalArgumentException(
+                    "Authentication method code cannot be null or blank."
+            );
+        }
+
+        for (AuthMethodType type : values()) {
+
+            if (type.code.equals(code)) {
+                return type;
+            }
+        }
+
+        throw new IllegalArgumentException(
+                "Unsupported authentication method code: " + code
+        );
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Clients\Domain\Model\Enum\ClientPublicKey.java
+==================================================
+package com.example.IAM_SERVER.Clients.Domain.Model.Enum;
+
+import com.example.IAM_SERVER.Clients.Domain.Exceptions.ClientDomainException;
+
+import java.security.PublicKey;
+import java.security.interfaces.RSAPublicKey;
+
+public final class ClientPublicKey {
+
+    private static final int MINIMUM_RSA_KEY_SIZE = 3072;
+
+    private final PublicKey publicKey;
+
+    private ClientPublicKey(PublicKey publicKey) {
+        this.publicKey = validatePublicKey(publicKey);
+    }
+
+    public static ClientPublicKey create(PublicKey publicKey) {
+        return new ClientPublicKey(publicKey);
+    }
+
+    private PublicKey validatePublicKey(PublicKey publicKey) {
+
+        if (publicKey == null) {
+            throw new ClientDomainException(
+                    "CLIENT_VALIDATION_FAILED",
+                    "Client public key cannot be null."
+            );
+        }
+
+        if (!(publicKey instanceof RSAPublicKey rsaPublicKey)) {
+            throw new ClientDomainException(
+                    "CLIENT_VALIDATION_FAILED",
+                    "Client public key must be an RSA public key."
+            );
+        }
+
+        if (rsaPublicKey.getModulus().bitLength() < MINIMUM_RSA_KEY_SIZE) {
+            throw new ClientDomainException(
+                    "CLIENT_VALIDATION_FAILED",
+                    "RSA public key must be at least 3072 bits."
+            );
+        }
+
+        return publicKey;
+    }
+
+    public PublicKey getPublicKey() {
+        return publicKey;
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Clients\Domain\Model\Enum\ClientType.java
+==================================================
+package com.example.IAM_SERVER.Clients.Domain.Model.Enum;
+
+public enum ClientType {
+    PUBLIC,
+    PRIVATE
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Clients\Domain\Model\valueobjects\RedirectUri.java
+==================================================
+package com.example.IAM_SERVER.Clients.Domain.Model.valueobjects;
+
+
+import com.example.IAM_SERVER.Clients.Domain.Exceptions.InvalidRedirectUriException;
+
+import java.net.URI;
+
+public record RedirectUri(String value) {
+
+    public RedirectUri {
+
+        if (value == null || value.isBlank()) {
+            throw new InvalidRedirectUriException(
+                    "Redirect URI cannot be null or blank."
+            );
+        }
+
+        // Do not silently modify a registered URI.
+        if (!value.equals(value.trim())) {
+            throw new InvalidRedirectUriException(
+                    "Redirect URI cannot contain leading or trailing whitespace."
+            );
+        }
+
+         URI parsedUri;
+
+        try {
+            parsedUri = URI.create(value);
+        } catch (IllegalArgumentException exception) {
+            throw new InvalidRedirectUriException(
+                    "Redirect URI has an invalid URI format."
+            );
+        }
+
+        // URI must be absolute and contain a scheme.
+        if (!parsedUri.isAbsolute() || parsedUri.getScheme() == null) {
+            throw new InvalidRedirectUriException(
+                    "Redirect URI must be an absolute URI with a scheme."
+            );
+        }
+
+        // Redirect URI must not contain a fragment.
+        if (parsedUri.getFragment() != null) {
+            throw new InvalidRedirectUriException(
+                    "Redirect URI must not contain a fragment."
+            );
+        }
+
+        // Redirect URI must not contain user information.
+        if (parsedUri.getRawUserInfo() != null) {
+            throw new InvalidRedirectUriException(
+                    "Redirect URI must not contain user information."
+            );
+        }
+
+        String scheme = parsedUri.getScheme().toLowerCase();
+
+        // Apply HTTP-specific validations.
+        if ("http".equals(scheme) || "https".equals(scheme)) {
+            validateHttpUri(parsedUri);
+        }
+    }
+
+    private static void validateHttpUri(URI uri) {
+
+        // HTTP URI must contain a valid host.
+        if (uri.getHost() == null || uri.getHost().isBlank()) {
+            throw new InvalidRedirectUriException(
+                    "HTTP redirect URI must contain a valid host."
+            );
+        }
+
+        // -1 means no explicit port was provided.
+        // Otherwise, the port must be between 0 and 65535.
+        int port = uri.getPort();
+
+        if (port != -1 && (port < 0 || port > 65535)) {
+            throw new InvalidRedirectUriException(
+                    "Redirect URI contains an invalid port."
+            );
+        }
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Clients\Domain\Model\valueobjects\SecretHash.java
+==================================================
+package com.example.IAM_SERVER.Clients.Domain.Model.valueobjects;
+
+
+import com.example.IAM_SERVER.Clients.Domain.Exceptions.InvalidSecretTokenAuthMethodException;
+
+public record SecretHash(String value) {
+
+    public SecretHash {
+        if (value == null || value.isBlank()) {
+            throw new InvalidSecretTokenAuthMethodException(
+                    "Secret hash cannot be null or blank."
+            );
+        }
+
+        if (!value.equals(value.trim())) {
+            throw new InvalidSecretTokenAuthMethodException(
+                    "Secret hash cannot contain leading or trailing whitespace."
+            );
+        }
+
+        if (value.length() > 255) {
+            throw new InvalidSecretTokenAuthMethodException(
+                    "Secret hash cannot exceed 255 characters."
+            );
+        }
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Clients\Domain\port\in\web\CreateClientUseCase.java
+==================================================
+package com.example.IAM_SERVER.Clients.Domain.port.in.web;
+
+import com.example.IAM_SERVER.Clients.Domain.Model.Entity.Client;
+import com.example.IAM_SERVER.Clients.application.Services.CreateClientCommand;
+
+public interface CreateClientUseCase {
+
+    Client execute(CreateClientCommand command);
+
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Clients\Domain\port\out\ClientPublicKeyAuthMethodPorts\ClientPublicKeyPemConverter.java
+==================================================
+package com.example.IAM_SERVER.Clients.Domain.port.out.ClientPublicKeyAuthMethodPorts;
+
+import java.security.PublicKey;
+
+public interface ClientPublicKeyPemConverter {
+
+    PublicKey decode(String pem);
+
+    String encode(PublicKey publicKey);
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Clients\Domain\port\out\ClientPublicKeyAuthMethodPorts\ClientPublicKeyValidator.java
+==================================================
+package com.example.IAM_SERVER.Clients.Domain.port.out.ClientPublicKeyAuthMethodPorts;
+
+import com.example.IAM_SERVER.Clients.Domain.Model.Enum.ClientPublicKey;
+import com.example.IAM_SERVER.Clients.Domain.Model.Entity.ClientPublicKeySupportedAlgorithm;
+
+import java.security.PublicKey;
+
+public interface ClientPublicKeyValidator {
+
+    ClientPublicKey validate(
+            PublicKey publicKey,
+            ClientPublicKeySupportedAlgorithm algorithm
+    );
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Clients\Domain\port\out\ClientSecretAuthPort\ClientSecretHasher.java
+==================================================
+package com.example.IAM_SERVER.Clients.Domain.port.out.ClientSecretAuthPort;
+
+import com.example.IAM_SERVER.Clients.Domain.Model.valueobjects.SecretHash;
+
+public interface ClientSecretHasher  {
+
+    SecretHash hash(String rawSecret);
+
+    boolean matches(String rawSecret, SecretHash storedHash);
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Clients\Domain\port\out\Persistance\Client\ClientPublicKeyAuthenticationRepositoryPort.java
+==================================================
+package com.example.IAM_SERVER.Clients.Domain.port.out.Persistance.Client;
+
+import com.example.IAM_SERVER.Clients.Domain.Model.Entity.ClientPublicKeyAuthentication;
+
+import java.util.Optional;
+import java.util.UUID;
+
+public interface ClientPublicKeyAuthenticationRepositoryPort {
+
+    ClientPublicKeyAuthentication save(
+            ClientPublicKeyAuthentication authentication
+    );
+
+    Optional<ClientPublicKeyAuthentication> findByClientAuthenticationId(
+            UUID clientAuthenticationId
+    );
+
+    Optional<ClientPublicKeyAuthentication> findByKeyId(String keyId);
+
+    boolean existsByClientAuthenticationId(UUID clientAuthenticationId);
+
+    boolean existsByKeyId(String keyId);
+
+    void deleteByClientAuthenticationId(UUID clientAuthenticationId);
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Clients\Domain\port\out\Persistance\Client\ClientPublicKeySupportedAlgorithmRepositoryPort.java
+==================================================
+
+package com.example.IAM_SERVER.Clients.Domain.port.out.Persistance.Client;
+
+import com.example.IAM_SERVER.Clients.Domain.Model.Entity.ClientPublicKeySupportedAlgorithm;
+
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+
+public interface ClientPublicKeySupportedAlgorithmRepositoryPort {
+
+    Optional<ClientPublicKeySupportedAlgorithm> findById(
+            UUID id
+    );
+
+    Optional<ClientPublicKeySupportedAlgorithm> findByCode(
+            String code
+    );
+
+    List<ClientPublicKeySupportedAlgorithm> findAll();
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Clients\Domain\port\out\Persistance\Client\ClientRedirectUriRepositoryPort.java
+==================================================
+package com.example.IAM_SERVER.Clients.Domain.port.out.Persistance.Client;
+
+import com.example.IAM_SERVER.Clients.Domain.Model.Entity.ClientRedirectUri;
+import com.example.IAM_SERVER.Clients.Domain.Model.valueobjects.RedirectUri;
+
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+
+public interface ClientRedirectUriRepositoryPort {
+
+    List<ClientRedirectUri> saveAll(
+            List<ClientRedirectUri> clientRedirectUris
+    );
+
+    Optional<ClientRedirectUri> findById(UUID id);
+
+    List<ClientRedirectUri> findByClientId(UUID clientId);
+
+    boolean existsByClientIdAndRedirectUri(
+            UUID clientId,
+            RedirectUri redirectUri
+    );
+
+    void deleteById(UUID id);
+
+    void deleteAllByClientId(UUID clientId);
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Clients\Domain\port\out\Persistance\Client\ClientRepositoryPort.java
+==================================================
+package com.example.IAM_SERVER.Clients.Domain.port.out.Persistance.Client;
+
+import com.example.IAM_SERVER.Clients.Domain.Model.Entity.Client;
+
+import java.util.Optional;
+import java.util.UUID;
+
+public interface ClientRepositoryPort {
+
+    Client save(Client client);
+
+    Optional<Client> findById(UUID id);
+
+    Optional<Client> findByRealmIdAndClientId(
+            UUID realmId,
+            String clientId
+    );
+
+    boolean existsByRealmIdAndClientId(
+            UUID realmId,
+            String clientId
+    );
+
+    void deleteById(UUID id);
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Clients\Domain\port\out\Persistance\Client\ClientScopeRepositoryPort.java
+==================================================
+
+package com.example.IAM_SERVER.Clients.Domain.port.out.Persistance.Client;
+
+import com.example.IAM_SERVER.Clients.Domain.Model.Entity.ClientScope;
+
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+
+public interface ClientScopeRepositoryPort {
+
+    List<ClientScope> saveAll(List<ClientScope> clientScopes);
+
+    Optional<ClientScope> findById(UUID id);
+
+    Optional<ClientScope> findByClientIdAndScopeId(
+            UUID clientId,
+            UUID scopeId
+    );
+
+    List<ClientScope> findAllByClientId(UUID clientId);
+
+    List<ClientScope> findAllByScopeId(UUID scopeId);
+
+    boolean existsByClientIdAndScopeId(
+            UUID clientId,
+            UUID scopeId
+    );
+
+    void deleteByClientIdAndScopeId(
+            UUID clientId,
+            UUID scopeId
+    );
+
+    void deleteAllByClientId(UUID clientId);
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Clients\Domain\port\out\Persistance\Client\OauthScopeRepositoryPort.java
+==================================================
+
+package com.example.IAM_SERVER.Clients.Domain.port.out.Persistance.Client;
+
+
+
+import com.example.IAM_SERVER.Clients.Domain.Model.Entity.OauthScope;
+
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+
+public interface OauthScopeRepositoryPort {
+
+    Optional<OauthScope> findById(UUID id);
+    List<OauthScope> findAllByIds(List<UUID> scopeIds);
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Clients\Domain\port\out\Persistance\Client\PrivateClientAuthenticationMethodRepositoryPort.java
+==================================================
+package com.example.IAM_SERVER.Clients.Domain.port.out.Persistance.Client;
+
+import com.example.IAM_SERVER.Clients.Domain.Model.Enum.AuthMethodType;
+
+import java.util.Optional;
+import java.util.UUID;
+
+public interface PrivateClientAuthenticationMethodRepositoryPort {
+
+
+    Optional<AuthMethodType> findTypeById(UUID id);
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Clients\Domain\port\out\Persistance\Client\PrivateClientAuthenticationRepositoryPort.java
+==================================================
+
+package com.example.IAM_SERVER.Clients.Domain.port.out.Persistance.Client;
+
+import com.example.IAM_SERVER.Clients.Domain.Model.Entity.PrivateClientAuthentication;
+
+import java.util.Optional;
+import java.util.UUID;
+
+public interface PrivateClientAuthenticationRepositoryPort {
+
+    PrivateClientAuthentication save(
+            PrivateClientAuthentication authentication
+    );
+
+    Optional<PrivateClientAuthentication> findById(UUID id);
+
+    Optional<PrivateClientAuthentication> findByClientId(UUID clientId);
+
+    boolean existsByClientId(UUID clientId);
+
+    void deleteByClientId(UUID clientId);
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Clients\Domain\port\out\Persistance\Client\SecretTokenAuthMethodRepositoryPort.java
+==================================================
+
+package com.example.IAM_SERVER.Clients.Domain.port.out.Persistance.Client;
+
+import com.example.IAM_SERVER.Clients.Domain.Model.Entity.SecretTokenAuthMethod;
+
+import java.util.Optional;
+import java.util.UUID;
+
+public interface SecretTokenAuthMethodRepositoryPort {
+
+    SecretTokenAuthMethod save(
+            SecretTokenAuthMethod secretTokenAuthMethod
+    );
+
+    Optional<SecretTokenAuthMethod> findByClientAuthenticationId(
+            UUID clientAuthenticationId
+    );
+
+    boolean existsByClientAuthenticationId(
+            UUID clientAuthenticationId
+    );
+
+    void deleteByClientAuthenticationId(
+            UUID clientAuthenticationId
+    );
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Clients\DTOS\Controller\ClientAuthenticationRequest.java
+==================================================
+package com.example.IAM_SERVER.Clients.DTOS.Controller;
+
+import java.util.UUID;
+
+public record ClientAuthenticationRequest(
+
+        // Public-key authentication fields
+        String keyId,
+        UUID supportedAlgorithmId,
+        String publicKeyPem,
+
+        // Secret authentication field
+        String secret
+
+) {}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Clients\DTOS\Controller\CreateClientRequest.java
+==================================================
+package com.example.IAM_SERVER.Clients.DTOS.Controller;
+
+import com.example.IAM_SERVER.Clients.Domain.Model.Enum.ClientType;
+
+import java.util.List;
+import java.util.UUID;
+
+public record CreateClientRequest(
+
+        UUID realmId,
+
+        String clientId,
+
+        String name,
+
+        ClientType clientType,
+
+        List<String> redirectUris,
+
+        List<UUID> scopes,
+
+        // Identifies the selected authentication method
+        UUID authenticationMethodId,
+
+        // Contains only authentication configuration fields
+        ClientAuthenticationRequest authenticationMethodData
+
+) {
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Clients\Infrastructure\Adapter\in\Controller\CreateClientController.java
+==================================================
+package com.example.IAM_SERVER.Clients.Infrastructure.Adapter.in.Controller;
+
+import com.example.IAM_SERVER.Clients.DTOS.Controller.CreateClientRequest;
+import com.example.IAM_SERVER.Clients.Domain.Model.Entity.Client;
+import com.example.IAM_SERVER.Clients.Domain.port.in.web.CreateClientUseCase;
+import com.example.IAM_SERVER.Clients.application.Services.CreateClientCommand;
+
+import lombok.RequiredArgsConstructor;
+
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.*;
+
+@RestController
+@RequestMapping("/api/v1/clients")
+@RequiredArgsConstructor
+public class CreateClientController {
+    private final CreateClientUseCase createClientUseCase;
+
+    @PostMapping
+    public ResponseEntity<Client> createClient(
+            @RequestBody CreateClientRequest request
+    ) {
+
+        // Convert HTTP request DTO into application command.
+        CreateClientCommand command = new CreateClientCommand(
+                request.realmId(),
+                request.clientId(),
+                request.name(),
+                request.clientType(),
+                request.redirectUris(),
+                request.scopes(),
+                request.authenticationMethodId(),
+                request.authenticationMethodData()
+        );
+
+        // Execute application use case.
+        Client createdClient = createClientUseCase.execute(command);
+
+        // Return successful response.
+        return ResponseEntity
+                .status(HttpStatus.CREATED)
+                .body(createdClient);
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Clients\Infrastructure\Adapter\out\Persistance\Jpa\Adapters\ClientPublicKeyAuthenticationRepositoryAdapter.java
+==================================================
+
+package com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.Adapters;
+
+import com.example.IAM_SERVER.Clients.Domain.Model.Entity.ClientPublicKeyAuthentication;
+import com.example.IAM_SERVER.Clients.Domain.port.out.Persistance.Client.ClientPublicKeyAuthenticationRepositoryPort;
+
+import com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.Entities.ClientPublicKeyAuthenticationEntity;
+import com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.Entities.ClientPublicKeySupportedAlgorithmEntity;
+import com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.Entities.PrivateClientAuthenticationEntity;
+
+import com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.JpaRepository.ClientPublicKeyAuthenticationJpaRepository;
+import com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.Mapper.ClientPublicKeyAuthenticationMapper;
+
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.PersistenceContext;
+
+
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.util.Optional;
+import java.util.UUID;
+
+@Repository
+@RequiredArgsConstructor
+public class ClientPublicKeyAuthenticationRepositoryAdapter
+        implements ClientPublicKeyAuthenticationRepositoryPort {
+
+    private final ClientPublicKeyAuthenticationJpaRepository jpaRepository;
+    private final ClientPublicKeyAuthenticationMapper mapper;
+
+    @PersistenceContext
+    private EntityManager entityManager;
+
+    @Override
+    @Transactional
+    public ClientPublicKeyAuthentication save(
+            ClientPublicKeyAuthentication authentication
+    ) {
+
+        PrivateClientAuthenticationEntity clientAuthentication =
+                entityManager.getReference(
+                        PrivateClientAuthenticationEntity.class,
+                        authentication.getClientAuthenticationId()
+                );
+
+        ClientPublicKeySupportedAlgorithmEntity supportedAlgorithm =
+                entityManager.getReference(
+                        ClientPublicKeySupportedAlgorithmEntity.class,
+                        authentication.getSupportedAlgorithmId()
+                );
+
+        ClientPublicKeyAuthenticationEntity entity =
+                mapper.toEntity(
+                        authentication,
+                        clientAuthentication,
+                        supportedAlgorithm
+                );
+
+        ClientPublicKeyAuthenticationEntity savedEntity =
+                jpaRepository.saveAndFlush(entity);
+
+        return mapper.toDomain(savedEntity);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Optional<ClientPublicKeyAuthentication> findByClientAuthenticationId(
+            UUID clientAuthenticationId
+    ) {
+        return jpaRepository.findByClientAuthenticationId(clientAuthenticationId)
+                .map(mapper::toDomain);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Optional<ClientPublicKeyAuthentication> findByKeyId(String keyId) {
+        return jpaRepository.findByKeyId(keyId)
+                .map(mapper::toDomain);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public boolean existsByClientAuthenticationId(
+            UUID clientAuthenticationId
+    ) {
+        return jpaRepository.existsByClientAuthenticationId(
+                clientAuthenticationId
+        );
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public boolean existsByKeyId(String keyId) {
+        return jpaRepository.existsByKeyId(keyId);
+    }
+
+    @Override
+    @Transactional
+    public void deleteByClientAuthenticationId(
+            UUID clientAuthenticationId
+    ) {
+        jpaRepository.deleteByClientAuthenticationId(clientAuthenticationId);
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Clients\Infrastructure\Adapter\out\Persistance\Jpa\Adapters\ClientPublicKeySupportedAlgorithmRepositoryAdapter.java
+==================================================
+
+package com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.Adapters;
+
+import com.example.IAM_SERVER.Clients.Domain.Model.Entity.ClientPublicKeySupportedAlgorithm;
+import com.example.IAM_SERVER.Clients.Domain.port.out.Persistance.Client.ClientPublicKeySupportedAlgorithmRepositoryPort;
+import com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.JpaRepository.ClientPublicKeySupportedAlgorithmJpaRepository;
+import com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.Mapper.ClientPublicKeySupportedAlgorithmMapper;
+
+import lombok.RequiredArgsConstructor;
+
+import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+
+@Repository
+@RequiredArgsConstructor
+@Transactional(readOnly = true)
+public class ClientPublicKeySupportedAlgorithmRepositoryAdapter
+        implements ClientPublicKeySupportedAlgorithmRepositoryPort {
+
+    private final ClientPublicKeySupportedAlgorithmJpaRepository jpaRepository;
+
+    private final ClientPublicKeySupportedAlgorithmMapper mapper;
+
+    @Override
+    public Optional<ClientPublicKeySupportedAlgorithm> findById(UUID id) {
+        return jpaRepository.findById(id)
+                .map(mapper::toDomain);
+    }
+
+    @Override
+    public Optional<ClientPublicKeySupportedAlgorithm> findByCode(String code) {
+        return jpaRepository.findByCode(code)
+                .map(mapper::toDomain);
+    }
+
+    @Override
+    public List<ClientPublicKeySupportedAlgorithm> findAll() {
+        return jpaRepository.findAllSupportedAlgorithms()
+                .stream()
+                .map(mapper::toDomain)
+                .toList();
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Clients\Infrastructure\Adapter\out\Persistance\Jpa\Adapters\ClientRedirectUriRepositoryAdapter.java
+==================================================
+
+package com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.Adapters;
+
+import com.example.IAM_SERVER.Clients.Domain.Model.Entity.ClientRedirectUri;
+import com.example.IAM_SERVER.Clients.Domain.Model.valueobjects.RedirectUri;
+import com.example.IAM_SERVER.Clients.Domain.port.out.Persistance.Client.ClientRedirectUriRepositoryPort;
+
+import com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.Entities.ClientEntity;
+import com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.Entities.ClientRedirectUriEntity;
+
+import com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.JpaRepository.ClientJpaRepository;
+import com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.JpaRepository.ClientRedirectUriJpaRepository;
+
+import com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.Mapper.ClientRedirectUriMapper;
+
+import lombok.RequiredArgsConstructor;
+
+import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+
+@Repository
+@RequiredArgsConstructor
+public class ClientRedirectUriRepositoryAdapter
+        implements ClientRedirectUriRepositoryPort {
+
+    private final ClientRedirectUriJpaRepository redirectUriJpaRepository;
+    private final ClientJpaRepository clientJpaRepository;
+    private final ClientRedirectUriMapper mapper;
+
+    @Override
+    @Transactional
+    public List<ClientRedirectUri> saveAll(
+            List<ClientRedirectUri> clientRedirectUris
+    ) {
+
+        if (clientRedirectUris == null || clientRedirectUris.isEmpty()) {
+            return List.of();
+        }
+
+        // All redirect URIs in this batch must belong to the same Client.
+        UUID clientId = clientRedirectUris.getFirst().getClientId();
+
+        // Validate the batch before persisting.
+        boolean containsDifferentClient = clientRedirectUris.stream()
+                .anyMatch(uri -> !clientId.equals(uri.getClientId()));
+
+        if (containsDifferentClient) {
+            throw new IllegalArgumentException(
+                    "All redirect URIs must belong to the same client."
+            );
+        }
+
+        // Obtain one lazy reference. Normally, this does not execute a SELECT.
+        ClientEntity clientReference =
+                clientJpaRepository.getReferenceById(clientId);
+
+        // Convert domain objects into persistence entities.
+        List<ClientRedirectUriEntity> entities =
+                clientRedirectUris.stream()
+                        .map(uri -> mapper.toEntity(uri, clientReference))
+                        .toList();
+
+        // Persist the complete batch.
+        List<ClientRedirectUriEntity> savedEntities =
+                redirectUriJpaRepository.saveAllAndFlush(entities);
+
+        // Return domain objects containing database-generated values.
+        return savedEntities.stream()
+                .map(mapper::toDomain)
+                .toList();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Optional<ClientRedirectUri> findById(UUID id) {
+
+        return redirectUriJpaRepository.findRedirectUriById(id)
+                .map(mapper::toDomain);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<ClientRedirectUri> findByClientId(UUID clientId) {
+
+        return redirectUriJpaRepository
+                .findAllRedirectUrisByClientId(clientId)
+                .stream()
+                .map(mapper::toDomain)
+                .toList();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public boolean existsByClientIdAndRedirectUri(
+            UUID clientId,
+            RedirectUri redirectUri
+    ) {
+
+        return redirectUriJpaRepository.existsRedirectUriForClient(
+                clientId,
+                redirectUri.value()
+        );
+    }
+
+    @Override
+    @Transactional
+    public void deleteById(UUID id) {
+
+        redirectUriJpaRepository.deleteRedirectUriById(id);
+    }
+
+    @Override
+    @Transactional
+    public void deleteAllByClientId(UUID clientId) {
+
+        redirectUriJpaRepository.deleteAllRedirectUrisByClientId(clientId);
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Clients\Infrastructure\Adapter\out\Persistance\Jpa\Adapters\ClientRepositoryAdapter.java
+==================================================
+
+package com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.Adapters;
+
+import com.example.IAM_SERVER.Clients.Domain.port.out.Persistance.Client.ClientRepositoryPort;
+import com.example.IAM_SERVER.Clients.Domain.Model.Entity.Client;
+
+import com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.Entities.ClientEntity;
+import com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.JpaRepository.ClientJpaRepository;
+import com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.Mapper.ClientMapper;
+
+import lombok.RequiredArgsConstructor;
+
+import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.util.Optional;
+import java.util.UUID;
+
+@Repository
+@RequiredArgsConstructor
+public class ClientRepositoryAdapter implements ClientRepositoryPort {
+
+    private final ClientJpaRepository jpaRepository;
+    private final ClientMapper mapper;
+
+    // Insert or update Client using JPA
+
+    @Override
+    @Transactional
+    public Client save(Client client) {
+
+        ClientEntity savedEntity =
+                jpaRepository.saveAndFlush(
+                        mapper.toEntity(client)
+                );
+
+        return mapper.toDomain(savedEntity);
+    }
+
+    // Find Client by database ID using native SQL
+    @Override
+    @Transactional(readOnly = true)
+    public Optional<Client> findById(UUID id) {
+
+        return jpaRepository.findClientById(id)
+                .map(mapper::toDomain);
+    }
+
+    // Find Client using Realm ID and Client ID using native SQL
+    @Override
+    @Transactional(readOnly = true)
+    public Optional<Client> findByRealmIdAndClientId(
+            UUID realmId,
+            String clientId
+    ) {
+
+        return jpaRepository
+                .findClientByRealmIdAndClientId(realmId, clientId)
+                .map(mapper::toDomain);
+    }
+
+    // Check Client existence using native SQL
+    @Override
+    @Transactional(readOnly = true)
+    public boolean existsByRealmIdAndClientId(
+            UUID realmId,
+            String clientId
+    ) {
+
+        return jpaRepository.existsClientByRealmIdAndClientId(
+                realmId,
+                clientId
+        );
+    }
+
+    // Delete Client using JPA
+    @Override
+    @Transactional
+    public void deleteById(UUID id) {
+
+        jpaRepository.deleteById(id);
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Clients\Infrastructure\Adapter\out\Persistance\Jpa\Adapters\ClientScopeRepositoryAdapter.java
+==================================================
+
+package com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.Adapters;
+
+import com.example.IAM_SERVER.Clients.Domain.Model.Entity.ClientScope;
+import com.example.IAM_SERVER.Clients.Domain.port.out.Persistance.Client.ClientScopeRepositoryPort;
+import com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.Entities.ClientEntity;
+import com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.Entities.ClientScopeEntity;
+import com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.Entities.OauthScopeEntity;
+import com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.JpaRepository.ClientScopeJpaRepository;
+
+import com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.Mapper.ClientScopeMapper;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.PersistenceContext;
+
+import lombok.RequiredArgsConstructor;
+
+import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+
+@Repository
+@RequiredArgsConstructor
+public class ClientScopeRepositoryAdapter
+        implements ClientScopeRepositoryPort {
+
+    private final ClientScopeJpaRepository jpaRepository;
+    private final ClientScopeMapper mapper;
+
+    @PersistenceContext
+    private EntityManager entityManager;
+
+//    @Override
+//    @Transactional
+//    public ClientScope save(ClientScope clientScope) {
+////
+////        ClientEntity client = entityManager.getReference(
+////                ClientEntity.class,
+////                clientScope.getClientId()
+////        );
+////
+////        OauthScopeEntity scope = entityManager.getReference(
+////                OauthScopeEntity.class,
+////                clientScope.getScopeId()
+////        );
+////
+////        ClientScopeEntity entity = mapper.toEntity(
+////                clientScope,
+////                client,
+////                scope
+////        );
+////
+////        ClientScopeEntity savedEntity =
+////                jpaRepository.saveAndFlush(entity);
+////
+////        return mapper.toDomain(savedEntity);
+//    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Optional<ClientScope> findById(UUID id) {
+        return jpaRepository.findById(id)
+                .map(mapper::toDomain);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Optional<ClientScope> findByClientIdAndScopeId(
+            UUID clientId,
+            UUID scopeId
+    ) {
+        return jpaRepository.findByClientIdAndScopeId(
+                        clientId,
+                        scopeId
+                )
+                .map(mapper::toDomain);
+    }
+
+    @Override
+    @Transactional
+    public List<ClientScope> saveAll(List<ClientScope> clientScopes) {
+
+        if (clientScopes == null || clientScopes.isEmpty()) {
+            return List.of();
+        }
+
+        // All ClientScope objects must belong to the same Client.
+        UUID clientId = clientScopes.getFirst().getClientId();
+
+        boolean containsDifferentClient = clientScopes.stream()
+                .anyMatch(clientScope ->
+                        !clientId.equals(clientScope.getClientId())
+                );
+
+        if (containsDifferentClient) {
+            throw new IllegalArgumentException(
+                    "All client scopes must belong to the same client."
+            );
+        }
+
+        // Get one Client reference for all ClientScope records.
+        ClientEntity client = entityManager.getReference(
+                ClientEntity.class,
+                clientId
+        );
+
+        // Convert domain objects into JPA entities.
+        List<ClientScopeEntity> entities = clientScopes.stream()
+                .map(clientScope -> {
+
+                    OauthScopeEntity scope = entityManager.getReference(
+                            OauthScopeEntity.class,
+                            clientScope.getScopeId()
+                    );
+
+                    return mapper.toEntity(
+                            clientScope,
+                            client,
+                            scope
+                    );
+                })
+                .toList();
+
+        // Save all records.
+        List<ClientScopeEntity> savedEntities =
+                jpaRepository.saveAllAndFlush(entities);
+
+        // Convert persisted entities back into domain objects.
+        return savedEntities.stream()
+                .map(mapper::toDomain)
+                .toList();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<ClientScope> findAllByClientId(UUID clientId) {
+        return jpaRepository.findAllByClientId(clientId)
+                .stream()
+                .map(mapper::toDomain)
+                .toList();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<ClientScope> findAllByScopeId(UUID scopeId) {
+        return jpaRepository.findAllByScopeId(scopeId)
+                .stream()
+                .map(mapper::toDomain)
+                .toList();
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public boolean existsByClientIdAndScopeId(
+            UUID clientId,
+            UUID scopeId
+    ) {
+        return jpaRepository.existsByClientIdAndScopeId(
+                clientId,
+                scopeId
+        );
+    }
+
+    @Override
+    @Transactional
+    public void deleteByClientIdAndScopeId(
+            UUID clientId,
+            UUID scopeId
+    ) {
+        jpaRepository.deleteByClientIdAndScopeId(
+                clientId,
+                scopeId
+        );
+    }
+
+    @Override
+    @Transactional
+    public void deleteAllByClientId(UUID clientId) {
+        jpaRepository.deleteAllByClientId(clientId);
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Clients\Infrastructure\Adapter\out\Persistance\Jpa\Adapters\OauthScopeRepositoryAdapter.java
+==================================================
+
+package com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.Adapters;
+
+
+
+import com.example.IAM_SERVER.Clients.Domain.Model.Entity.OauthScope;
+import com.example.IAM_SERVER.Clients.Domain.port.out.Persistance.Client.OauthScopeRepositoryPort;
+import com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.JpaRepository.OauthScopeJpaRepository;
+import com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.Mapper.OauthScopeMapper;
+
+import lombok.RequiredArgsConstructor;
+
+import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+
+@Repository
+@RequiredArgsConstructor
+@Transactional(readOnly = true)
+public class OauthScopeRepositoryAdapter implements OauthScopeRepositoryPort {
+
+    private final OauthScopeJpaRepository jpaRepository;
+
+    private final OauthScopeMapper mapper;
+
+    @Override
+    public Optional<OauthScope> findById(UUID id) {
+
+        return jpaRepository.findById(id)
+                .map(mapper::toDomain);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<OauthScope> findAllByIds(List<UUID> scopeIds) {
+
+        return jpaRepository.findAllById(scopeIds)
+                .stream()
+                .map(mapper::toDomain)
+                .toList();
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Clients\Infrastructure\Adapter\out\Persistance\Jpa\Adapters\PrivateClientAuthenticationMethodRepositoryAdapter.java
+==================================================
+package com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.Adapters;
+
+import com.example.IAM_SERVER.Clients.Domain.Model.Enum.AuthMethodType;
+import com.example.IAM_SERVER.Clients.Domain.port.out.Persistance.Client.PrivateClientAuthenticationMethodRepositoryPort;
+import com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.JpaRepository.PrivateClientAuthenticationMethodJpaRepository;
+import com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.Mapper.PrivateClientAuthenticationMethodMapper;
+
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.util.Optional;
+import java.util.UUID;
+
+@Repository
+@RequiredArgsConstructor
+public class PrivateClientAuthenticationMethodRepositoryAdapter
+        implements PrivateClientAuthenticationMethodRepositoryPort {
+
+    private final PrivateClientAuthenticationMethodJpaRepository jpaRepository;
+    private final PrivateClientAuthenticationMethodMapper mapper;
+
+
+    @Override
+    @Transactional(readOnly = true)
+    public Optional<AuthMethodType> findTypeById(UUID id) {
+
+        return jpaRepository.findById(id)
+                .map(entity -> AuthMethodType.fromCode(entity.getCode()));
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Clients\Infrastructure\Adapter\out\Persistance\Jpa\Adapters\PrivateClientAuthenticationRepositoryAdapter.java
+==================================================
+package com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.Adapters;
+
+import com.example.IAM_SERVER.Clients.Domain.Model.Entity.PrivateClientAuthentication;
+import com.example.IAM_SERVER.Clients.Domain.port.out.Persistance.Client.PrivateClientAuthenticationRepositoryPort;
+
+import com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.Entities.ClientEntity;
+import com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.Entities.PrivateClientAuthenticationEntity;
+import com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.Entities.PrivateClientAuthenticationMethodEntity;
+
+import com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.JpaRepository.ClientJpaRepository;
+import com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.JpaRepository.PrivateClientAuthenticationJpaRepository;
+import com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.JpaRepository.PrivateClientAuthenticationMethodJpaRepository;
+
+import com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.Mapper.PrivateClientAuthenticationMapper;
+
+import lombok.RequiredArgsConstructor;
+
+import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.util.Optional;
+import java.util.UUID;
+
+@Repository
+@RequiredArgsConstructor
+public class PrivateClientAuthenticationRepositoryAdapter
+        implements PrivateClientAuthenticationRepositoryPort {
+
+    private final PrivateClientAuthenticationJpaRepository jpaRepository;
+
+    private final ClientJpaRepository clientJpaRepository;
+
+    private final PrivateClientAuthenticationMethodJpaRepository authenticationMethodJpaRepository;
+
+    private final PrivateClientAuthenticationMapper mapper;
+
+    @Override
+    @Transactional
+    public PrivateClientAuthentication save(
+            PrivateClientAuthentication authentication
+    ) {
+
+        // Obtain a reference to the existing Client.
+        ClientEntity clientReference =
+                clientJpaRepository.getReferenceById(
+                        authentication.getClientId()
+                );
+
+        // Obtain a reference to the existing authentication method.
+        PrivateClientAuthenticationMethodEntity authenticationMethodReference =
+                authenticationMethodJpaRepository.getReferenceById(
+                        authentication.getAuthenticationMethodId()
+                );
+
+        // Convert domain object into JPA entity.
+        PrivateClientAuthenticationEntity entity =
+                mapper.toEntity(
+                        authentication,
+                        clientReference,
+                        authenticationMethodReference
+                );
+
+        // Persist the entity.
+        PrivateClientAuthenticationEntity savedEntity =
+                jpaRepository.saveAndFlush(entity);
+
+        // Return the persisted domain object.
+        return mapper.toDomain(savedEntity);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Optional<PrivateClientAuthentication> findById(UUID id) {
+
+        return jpaRepository.findById(id)
+                .map(mapper::toDomain);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Optional<PrivateClientAuthentication> findByClientId(
+            UUID clientId
+    ) {
+
+        return jpaRepository.findByClientId(clientId)
+                .map(mapper::toDomain);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public boolean existsByClientId(UUID clientId) {
+
+        return jpaRepository.existsByClientId(clientId);
+    }
+
+    @Override
+    @Transactional
+    public void deleteByClientId(UUID clientId) {
+
+        jpaRepository.deleteByClientId(clientId);
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Clients\Infrastructure\Adapter\out\Persistance\Jpa\Adapters\SecretTokenAuthMethodRepositoryAdapter.java
+==================================================
+
+package com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.Adapters;
+
+import com.example.IAM_SERVER.Clients.Domain.Model.Entity.SecretTokenAuthMethod;
+import com.example.IAM_SERVER.Clients.Domain.port.out.Persistance.Client.SecretTokenAuthMethodRepositoryPort;
+import com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.Entities.PrivateClientAuthenticationEntity;
+import com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.Entities.SecretTokenAuthMethodEntity;
+import com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.JpaRepository.SecretTokenAuthMethodJpaRepository;
+import com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.Mapper.SecretTokenAuthMethodMapper;
+
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.PersistenceContext;
+
+import lombok.RequiredArgsConstructor;
+
+import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.util.Optional;
+import java.util.UUID;
+
+@Repository
+@RequiredArgsConstructor
+public class SecretTokenAuthMethodRepositoryAdapter
+        implements SecretTokenAuthMethodRepositoryPort {
+
+    private final SecretTokenAuthMethodJpaRepository jpaRepository;
+    private final SecretTokenAuthMethodMapper mapper;
+
+    @PersistenceContext
+    private EntityManager entityManager;
+
+    @Override
+    @Transactional
+    public SecretTokenAuthMethod save(
+            SecretTokenAuthMethod secretTokenAuthMethod
+    ) {
+        PrivateClientAuthenticationEntity clientAuthentication =
+                entityManager.getReference(
+                        PrivateClientAuthenticationEntity.class,
+                        secretTokenAuthMethod.getClientAuthenticationId()
+                );
+
+        SecretTokenAuthMethodEntity entity =
+                mapper.toEntity(
+                        secretTokenAuthMethod,
+                        clientAuthentication
+                );
+
+        SecretTokenAuthMethodEntity savedEntity =
+                jpaRepository.saveAndFlush(entity);
+
+        return mapper.toDomain(savedEntity);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Optional<SecretTokenAuthMethod> findByClientAuthenticationId(
+            UUID clientAuthenticationId
+    ) {
+        return jpaRepository.findByClientAuthenticationId(
+                        clientAuthenticationId
+                )
+                .map(mapper::toDomain);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public boolean existsByClientAuthenticationId(
+            UUID clientAuthenticationId
+    ) {
+        return jpaRepository.existsByClientAuthenticationId(
+                clientAuthenticationId
+        );
+    }
+
+    @Override
+    @Transactional
+    public void deleteByClientAuthenticationId(
+            UUID clientAuthenticationId
+    ) {
+        jpaRepository.deleteByClientAuthenticationId(
+                clientAuthenticationId
+        );
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Clients\Infrastructure\Adapter\out\Persistance\Jpa\Entities\ClientEntity.java
+==================================================
+
+package com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.Entities;
+
+import jakarta.persistence.*;
+import lombok.AccessLevel;
+import lombok.Getter;
+import lombok.NoArgsConstructor;
+import lombok.Setter;
+import org.hibernate.annotations.ColumnDefault;
+import org.hibernate.annotations.Generated;
+import org.hibernate.generator.EventType;
+
+import com.example.IAM_SERVER.Clients.Domain.Model.Enum.ClientType;
+
+import java.time.Instant;
+import java.util.UUID;
+
+@Entity
+@Table(
+        name = "client",
+        uniqueConstraints = {
+                @UniqueConstraint(
+                        name = "uq_client_realm_client_id",
+                        columnNames = {"realm_id", "client_id"}
+                )
+        }
+)
+@Getter
+@NoArgsConstructor(access = AccessLevel.PROTECTED)
+public class ClientEntity {
+
+    @Id
+    @Generated
+    @ColumnDefault("gen_random_uuid()")
+    @Column(name = "id", nullable = false, updatable = false)
+    private UUID id;
+
+    @Setter
+    @Column(name = "realm_id", nullable = false, updatable = false)
+    private UUID realmId;
+
+    @Setter
+    @Column(name = "client_id", nullable = false, length = 100)
+    private String clientId;
+
+    @Setter
+    @Column(name = "name", nullable = false, length = 150)
+    private String name;
+
+    @Setter
+    @Enumerated(EnumType.STRING)
+    @Column(name = "client_type", nullable = false, length = 20)
+    private ClientType clientType;
+
+    @Generated
+    @ColumnDefault("CURRENT_TIMESTAMP")
+    @Column(name = "created_at", nullable = false, updatable = false)
+    private Instant createdAt;
+
+    @Generated(event = {EventType.INSERT, EventType.UPDATE})
+    @ColumnDefault("CURRENT_TIMESTAMP")
+    @Column(name = "updated_at", nullable = false)
+    private Instant updatedAt;
+
+    public static ClientEntity create() {
+        return new ClientEntity();
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Clients\Infrastructure\Adapter\out\Persistance\Jpa\Entities\ClientPermission.java
+==================================================
+
+package com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.Entities;
+
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.Id;
+import jakarta.persistence.Table;
+import jakarta.persistence.UniqueConstraint;
+
+import lombok.AccessLevel;
+import lombok.Getter;
+import lombok.NoArgsConstructor;
+
+import org.hibernate.annotations.ColumnDefault;
+import org.hibernate.annotations.Generated;
+
+import java.time.Instant;
+import java.util.UUID;
+
+@Entity
+@Table(
+        name = "client_permission",
+        uniqueConstraints = {
+                @UniqueConstraint(
+                        name = "uq_client_permission",
+                        columnNames = {"client_id", "permission_id"}
+                )
+        }
+)
+@Getter
+@NoArgsConstructor(access = AccessLevel.PROTECTED)
+public class ClientPermission {
+
+    @Id
+    @Generated
+    @ColumnDefault("gen_random_uuid()")
+    @Column(name = "id", nullable = false, updatable = false)
+    private UUID id;
+
+    @Column(name = "client_id", nullable = false, updatable = false)
+    private UUID clientId;
+
+    @Column(name = "permission_id", nullable = false, updatable = false)
+    private Long permissionId;
+
+    @Generated
+    @ColumnDefault("CURRENT_TIMESTAMP")
+    @Column(name = "created_at", nullable = false, updatable = false)
+    private Instant createdAt;
+
+    public ClientPermission(UUID clientId, Long permissionId) {
+        this.clientId = clientId;
+        this.permissionId = permissionId;
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Clients\Infrastructure\Adapter\out\Persistance\Jpa\Entities\ClientPublicKeyAuthenticationEntity.java
+==================================================
+
+package com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.Entities;
+
+import jakarta.persistence.*;
+
+import lombok.AccessLevel;
+import lombok.Getter;
+import lombok.NoArgsConstructor;
+import lombok.Setter;
+
+import org.hibernate.annotations.ColumnDefault;
+import org.hibernate.annotations.Generated;
+import org.hibernate.generator.EventType;
+
+import java.time.Instant;
+import java.util.UUID;
+
+@Entity
+@Table(
+        name = "clientpublickey_authentication",
+        uniqueConstraints = {
+                @UniqueConstraint(
+                        name = "uq_cpka_authentication_id",
+                        columnNames = "client_authentication_id"
+                ),
+                @UniqueConstraint(
+                        name = "uq_client_public_key_key_id",
+                        columnNames = "key_id"
+                )
+        }
+)
+@Getter
+@Setter
+@NoArgsConstructor(access = AccessLevel.PUBLIC)
+public class ClientPublicKeyAuthenticationEntity {
+
+    @Id
+    @Generated(event = EventType.INSERT)
+    @ColumnDefault("gen_random_uuid()")
+    @Column(name = "id", nullable = false, updatable = false)
+    private UUID id;
+
+    @OneToOne(fetch = FetchType.LAZY, optional = false)
+    @JoinColumn(
+            name = "client_authentication_id",
+            nullable = false,
+            foreignKey = @ForeignKey(name = "fk_cpka_authentication_id")
+    )
+    private PrivateClientAuthenticationEntity clientAuthentication;
+
+    @Column(name = "key_id", nullable = false, length = 100)
+    private String keyId;
+
+    @ManyToOne(fetch = FetchType.LAZY, optional = false)
+    @JoinColumn(
+            name = "supported_algorithm_id",
+            nullable = false,
+            foreignKey = @ForeignKey(name = "fk_cpka_algorithm_id")
+    )
+    private ClientPublicKeySupportedAlgorithmEntity supportedAlgorithm;
+
+    @Column(name = "public_key", nullable = false, columnDefinition = "TEXT")
+    private String publicKey;
+
+    @Generated(event = EventType.INSERT)
+    @ColumnDefault("CURRENT_TIMESTAMP")
+    @Column(name = "created_at", nullable = false, updatable = false)
+    private Instant createdAt;
+
+    @Generated(event = {EventType.INSERT, EventType.UPDATE})
+    @ColumnDefault("CURRENT_TIMESTAMP")
+    @Column(name = "updated_at", nullable = false)
+    private Instant updatedAt;
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Clients\Infrastructure\Adapter\out\Persistance\Jpa\Entities\ClientPublicKeySupportedAlgorithmEntity.java
+==================================================
+
+package com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.Entities;
+
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.Id;
+import jakarta.persistence.Table;
+import jakarta.persistence.UniqueConstraint;
+
+import lombok.AccessLevel;
+import lombok.Getter;
+import lombok.NoArgsConstructor;
+import lombok.Setter;
+
+import org.hibernate.annotations.ColumnDefault;
+import org.hibernate.annotations.Generated;
+import org.hibernate.generator.EventType;
+
+import java.util.UUID;
+
+@Entity
+@Table(
+        name = "client_public_key_supported_algorithms",
+        uniqueConstraints = {
+                @UniqueConstraint(
+                        name = "uq_oauth_supported_client_key_algorithm_code",
+                        columnNames = "code"
+                )
+        }
+)
+@Getter
+@Setter
+@NoArgsConstructor(access = AccessLevel.PUBLIC)
+public class ClientPublicKeySupportedAlgorithmEntity {
+
+    @Id
+    @Generated(event = EventType.INSERT)
+    @ColumnDefault("gen_random_uuid()")
+    @Column(name = "id", nullable = false, updatable = false)
+    private UUID id;
+
+    @Column(name = "code", nullable = false, length = 20)
+    private String code;
+
+    @Column(name = "description", nullable = false, length = 255)
+    private String description;
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Clients\Infrastructure\Adapter\out\Persistance\Jpa\Entities\ClientRedirectUriEntity.java
+==================================================
+
+package com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.Entities;
+
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.FetchType;
+import jakarta.persistence.Id;
+import jakarta.persistence.JoinColumn;
+import jakarta.persistence.ManyToOne;
+import jakarta.persistence.Table;
+import jakarta.persistence.UniqueConstraint;
+import jakarta.persistence.ForeignKey;
+
+import lombok.AccessLevel;
+import lombok.Getter;
+import lombok.NoArgsConstructor;
+import lombok.Setter;
+
+import org.hibernate.annotations.ColumnDefault;
+import org.hibernate.annotations.Generated;
+import org.hibernate.generator.EventType;
+
+import java.time.Instant;
+import java.util.UUID;
+
+@Entity
+@Table(
+        name = "client_redirect_uri",
+        uniqueConstraints = {
+                @UniqueConstraint(
+                        name = "uq_client_redirect_uri",
+                        columnNames = {"client_id", "redirect_uri"}
+                )
+        }
+)
+@Getter
+@Setter
+
+@NoArgsConstructor(access = AccessLevel.PUBLIC)
+
+public class ClientRedirectUriEntity {
+
+    @Id
+    @Generated(event = EventType.INSERT)
+    @ColumnDefault("gen_random_uuid()")
+    @Column(name = "id", nullable = false, updatable = false)
+    private UUID id;
+
+    @ManyToOne(fetch = FetchType.LAZY, optional = false)
+    @JoinColumn(
+            name = "client_id",
+            nullable = false,
+            foreignKey = @ForeignKey(
+                    name = "fk_client_redirect_uri_client"
+            )
+    )
+    private ClientEntity client;
+
+    @Column(name = "redirect_uri", nullable = false, columnDefinition = "TEXT")
+    private String redirectUri;
+
+    @Generated(event = EventType.INSERT)
+    @ColumnDefault("CURRENT_TIMESTAMP")
+    @Column(name = "created_at", nullable = false, updatable = false)
+    private Instant createdAt;
+
+    @Generated(event = {EventType.INSERT, EventType.UPDATE})
+    @ColumnDefault("CURRENT_TIMESTAMP")
+    @Column(name = "updated_at", nullable = false)
+    private Instant updatedAt;
+
+    public static ClientRedirectUriEntity create() {
+        return new ClientRedirectUriEntity();
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Clients\Infrastructure\Adapter\out\Persistance\Jpa\Entities\ClientScopeEntity.java
+==================================================
+
+package com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.Entities;
+
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.FetchType;
+import jakarta.persistence.ForeignKey;
+import jakarta.persistence.Id;
+import jakarta.persistence.JoinColumn;
+import jakarta.persistence.ManyToOne;
+import jakarta.persistence.Table;
+import jakarta.persistence.UniqueConstraint;
+
+import lombok.AccessLevel;
+import lombok.Getter;
+import lombok.NoArgsConstructor;
+import lombok.Setter;
+
+import org.hibernate.annotations.ColumnDefault;
+import org.hibernate.annotations.Generated;
+import org.hibernate.generator.EventType;
+
+import java.time.Instant;
+import java.util.UUID;
+
+@Entity
+@Table(
+        name = "client_scope",
+        uniqueConstraints = {
+                @UniqueConstraint(
+                        name = "uq_client_scope",
+                        columnNames = {"client_id", "scope_id"}
+                )
+        }
+)
+@Getter
+@Setter
+@NoArgsConstructor(access = AccessLevel.PUBLIC)
+public class ClientScopeEntity {
+
+    @Id
+    @Generated(event = EventType.INSERT)
+    @ColumnDefault("gen_random_uuid()")
+    @Column(name = "id", nullable = false, updatable = false)
+    private UUID id;
+
+    @ManyToOne(fetch = FetchType.LAZY, optional = false)
+    @JoinColumn(
+            name = "client_id",
+            nullable = false,
+            foreignKey = @ForeignKey(name = "fk_client_scope_client")
+    )
+    private ClientEntity client;
+
+    @ManyToOne(fetch = FetchType.LAZY, optional = false)
+    @JoinColumn(
+            name = "scope_id",
+            nullable = false,
+            foreignKey = @ForeignKey(name = "fk_client_scope_scope")
+    )
+    private OauthScopeEntity scope;
+
+    @Generated(event = EventType.INSERT)
+    @ColumnDefault("CURRENT_TIMESTAMP")
+    @Column(name = "created_at", nullable = false, updatable = false)
+    private Instant createdAt;
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Clients\Infrastructure\Adapter\out\Persistance\Jpa\Entities\OauthScopeEntity.java
+==================================================
+
+package com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.Entities;
+
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.Id;
+import jakarta.persistence.Table;
+import jakarta.persistence.UniqueConstraint;
+
+import lombok.AccessLevel;
+import lombok.Getter;
+import lombok.NoArgsConstructor;
+import lombok.Setter;
+
+import org.hibernate.annotations.ColumnDefault;
+import org.hibernate.annotations.Generated;
+import org.hibernate.generator.EventType;
+
+import java.time.Instant;
+import java.util.UUID;
+
+@Entity
+@Table(
+        name = "oauth_scope",
+        uniqueConstraints = {
+                @UniqueConstraint(
+                        name = "uk_oauth_scope_code",
+                        columnNames = "code"
+                )
+        }
+)
+@Getter
+@Setter
+@NoArgsConstructor(access = AccessLevel.PUBLIC)
+public class OauthScopeEntity {
+
+    @Id
+    @Generated(event = EventType.INSERT)
+    @ColumnDefault("gen_random_uuid()")
+    @Column(name = "id", nullable = false, updatable = false)
+    private UUID id;
+
+    @Column(name = "code", nullable = false, length = 100)
+    private String code;
+
+    @Column(name = "description", nullable = false, length = 255)
+    private String description;
+
+    @Generated(event = EventType.INSERT)
+    @ColumnDefault("CURRENT_TIMESTAMP")
+    @Column(name = "created_at", nullable = false, updatable = false)
+    private Instant createdAt;
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Clients\Infrastructure\Adapter\out\Persistance\Jpa\Entities\PrivateClientAuthenticationEntity.java
+==================================================
+
+package com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.Entities;
+
+import jakarta.persistence.*;
+
+import lombok.AccessLevel;
+import lombok.Getter;
+import lombok.NoArgsConstructor;
+import lombok.Setter;
+
+import org.hibernate.annotations.ColumnDefault;
+import org.hibernate.annotations.Generated;
+import org.hibernate.generator.EventType;
+
+import java.time.Instant;
+import java.util.UUID;
+
+@Entity
+@Table(
+        name = "privateclient_authentication",
+        uniqueConstraints = {
+                @UniqueConstraint(
+                        name = "uq_pca_client_id",
+                        columnNames = "client_id"
+                )
+        }
+)
+@Getter
+@Setter
+@NoArgsConstructor(access = AccessLevel.PUBLIC)
+public class PrivateClientAuthenticationEntity {
+
+    @Id
+    @Generated(event = EventType.INSERT)
+    @ColumnDefault("gen_random_uuid()")
+    @Column(name = "id", nullable = false, updatable = false)
+    private UUID id;
+
+    @OneToOne(fetch = FetchType.LAZY, optional = false)
+    @JoinColumn(
+            name = "client_id",
+            nullable = false,
+            foreignKey = @ForeignKey(name = "fk_pca_client_id")
+    )
+    private ClientEntity client;
+
+    @ManyToOne(fetch = FetchType.LAZY, optional = false)
+    @JoinColumn(
+            name = "auth_method_id",
+            nullable = false,
+            foreignKey = @ForeignKey(name = "fk_pca_auth_method_id")
+    )
+    private PrivateClientAuthenticationMethodEntity authenticationMethod;
+
+    @Generated(event = EventType.INSERT)
+    @ColumnDefault("CURRENT_TIMESTAMP")
+    @Column(name = "created_at", nullable = false, updatable = false)
+    private Instant createdAt;
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Clients\Infrastructure\Adapter\out\Persistance\Jpa\Entities\PrivateClientAuthenticationMethodEntity.java
+==================================================
+
+package com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.Entities;
+
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.Id;
+import jakarta.persistence.Table;
+import jakarta.persistence.UniqueConstraint;
+
+import lombok.AccessLevel;
+import lombok.Getter;
+import lombok.NoArgsConstructor;
+import lombok.Setter;
+
+import org.hibernate.annotations.ColumnDefault;
+import org.hibernate.annotations.Generated;
+import org.hibernate.generator.EventType;
+
+import java.time.Instant;
+import java.util.UUID;
+
+@Entity
+@Table(
+        name = "privateclient_authentication_method",
+        uniqueConstraints = {
+                @UniqueConstraint(
+                        name = "uk_oauth_client_auth_method_code",
+                        columnNames = "code"
+                )
+        }
+)
+@Getter
+@Setter
+@NoArgsConstructor(access = AccessLevel.PROTECTED)
+public class PrivateClientAuthenticationMethodEntity {
+
+    @Id
+    @Generated(event = EventType.INSERT)
+    @ColumnDefault("gen_random_uuid()")
+    @Column(name = "id", nullable = false, updatable = false)
+    private UUID id;
+
+    @Column(name = "code", nullable = false, length = 100)
+    private String code;
+
+    @Column(name = "description", nullable = false, length = 255)
+    private String description;
+
+    @Generated(event = EventType.INSERT)
+    @ColumnDefault("CURRENT_TIMESTAMP")
+    @Column(name = "created_at", nullable = false, updatable = false)
+    private Instant createdAt;
+
+    @Generated(event = {EventType.INSERT, EventType.UPDATE})
+    @ColumnDefault("CURRENT_TIMESTAMP")
+    @Column(name = "updated_at", nullable = false)
+    private Instant updatedAt;
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Clients\Infrastructure\Adapter\out\Persistance\Jpa\Entities\SecretTokenAuthMethodEntity.java
+==================================================
+
+package com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.Entities;
+
+import jakarta.persistence.*;
+
+import lombok.AccessLevel;
+import lombok.Getter;
+import lombok.NoArgsConstructor;
+import lombok.Setter;
+
+import org.hibernate.annotations.ColumnDefault;
+import org.hibernate.annotations.Generated;
+import org.hibernate.generator.EventType;
+
+import java.time.Instant;
+import java.util.UUID;
+
+@Entity
+@Table(
+        name = "secrettokenauthmethod",
+        uniqueConstraints = {
+                @UniqueConstraint(
+                        name = "uq_sta_client_authentication_id",
+                        columnNames = "client_authentication_id"
+                )
+        }
+)
+@Getter
+@Setter
+@NoArgsConstructor(access = AccessLevel.PUBLIC)
+public class SecretTokenAuthMethodEntity {
+
+    @Id
+    @Generated(event = EventType.INSERT)
+    @ColumnDefault("gen_random_uuid()")
+    @Column(name = "id", nullable = false, updatable = false)
+    private UUID id;
+
+    @OneToOne(fetch = FetchType.LAZY, optional = false)
+    @JoinColumn(
+            name = "client_authentication_id",
+            nullable = false,
+            foreignKey = @ForeignKey(
+                    name = "fk_sta_client_authentication_id"
+            )
+    )
+    private PrivateClientAuthenticationEntity clientAuthentication;
+
+    @Column(name = "secret_hash", nullable = false, length = 255)
+    private String secretHash;
+
+    @Generated(event = EventType.INSERT)
+    @ColumnDefault("CURRENT_TIMESTAMP")
+    @Column(name = "created_at", nullable = false, updatable = false)
+    private Instant createdAt;
+
+    @Generated(event = {EventType.INSERT, EventType.UPDATE})
+    @ColumnDefault("CURRENT_TIMESTAMP")
+    @Column(name = "updated_at", nullable = false)
+    private Instant updatedAt;
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Clients\Infrastructure\Adapter\out\Persistance\Jpa\JpaRepository\ClientJpaRepository.java
+==================================================
+package com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.JpaRepository;
+
+import com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.Entities.ClientEntity;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+
+import java.util.Optional;
+import java.util.UUID;
+
+public interface ClientJpaRepository
+        extends JpaRepository<ClientEntity, UUID> {
+
+    // Find Client by its database ID
+    @Query(value = """
+            SELECT
+                c.id,
+                c.realm_id,
+                c.client_id,
+                c.name,
+                c.client_type,
+                c.created_at,
+                c.updated_at
+            FROM client c
+            WHERE c.id = :id
+            """, nativeQuery = true)
+    Optional<ClientEntity> findClientById(
+            @Param("id") UUID id
+    );
+
+
+    // Find Client using Realm ID and Client ID
+    @Query(value = """
+            SELECT
+                c.id,
+                c.realm_id,
+                c.client_id,
+                c.name,
+                c.client_type,
+                c.created_at,
+                c.updated_at
+            FROM client c
+            WHERE c.realm_id = :realmId
+              AND c.client_id = :clientId
+            """, nativeQuery = true)
+    Optional<ClientEntity> findClientByRealmIdAndClientId(
+            @Param("realmId") UUID realmId,
+            @Param("clientId") String clientId
+    );
+
+
+    // Check whether a Client already exists
+    @Query(value = """
+            SELECT EXISTS (
+                SELECT 1
+                FROM client c
+                WHERE c.realm_id = :realmId
+                  AND c.client_id = :clientId
+            )
+            """, nativeQuery = true)
+    boolean existsClientByRealmIdAndClientId(
+            @Param("realmId") UUID realmId,
+            @Param("clientId") String clientId
+    );
+
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Clients\Infrastructure\Adapter\out\Persistance\Jpa\JpaRepository\ClientPublicKeyAuthenticationJpaRepository.java
+==================================================
+
+package com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.JpaRepository;
+
+import com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.Entities.ClientPublicKeyAuthenticationEntity;
+
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+
+import java.util.Optional;
+import java.util.UUID;
+
+public interface ClientPublicKeyAuthenticationJpaRepository
+        extends JpaRepository<ClientPublicKeyAuthenticationEntity, UUID> {
+
+    @Query(value = """
+            SELECT *
+            FROM clientpublickey_authentication
+            WHERE client_authentication_id = :clientAuthenticationId
+            """, nativeQuery = true)
+    Optional<ClientPublicKeyAuthenticationEntity> findByClientAuthenticationId(
+            @Param("clientAuthenticationId") UUID clientAuthenticationId
+    );
+
+    @Query(value = """
+            SELECT *
+            FROM clientpublickey_authentication
+            WHERE key_id = :keyId
+            """, nativeQuery = true)
+    Optional<ClientPublicKeyAuthenticationEntity> findByKeyId(
+            @Param("keyId") String keyId
+    );
+
+    @Query(value = """
+            SELECT EXISTS (
+                SELECT 1
+                FROM clientpublickey_authentication
+                WHERE client_authentication_id = :clientAuthenticationId
+            )
+            """, nativeQuery = true)
+    boolean existsByClientAuthenticationId(
+            @Param("clientAuthenticationId") UUID clientAuthenticationId
+    );
+
+    @Query(value = """
+            SELECT EXISTS (
+                SELECT 1
+                FROM clientpublickey_authentication
+                WHERE key_id = :keyId
+            )
+            """, nativeQuery = true)
+    boolean existsByKeyId(
+            @Param("keyId") String keyId
+    );
+
+    @Modifying
+    @Query(value = """
+            DELETE FROM clientpublickey_authentication
+            WHERE client_authentication_id = :clientAuthenticationId
+            """, nativeQuery = true)
+    int deleteByClientAuthenticationId(
+            @Param("clientAuthenticationId") UUID clientAuthenticationId
+    );
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Clients\Infrastructure\Adapter\out\Persistance\Jpa\JpaRepository\ClientPublicKeySupportedAlgorithmJpaRepository.java
+==================================================
+
+package com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.JpaRepository;
+
+import com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.Entities.ClientPublicKeySupportedAlgorithmEntity;
+
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+
+import java.util.Optional;
+import java.util.UUID;
+import java.util.List;
+
+public interface ClientPublicKeySupportedAlgorithmJpaRepository
+        extends JpaRepository<ClientPublicKeySupportedAlgorithmEntity, UUID> {
+
+    @Query(value = """
+            SELECT *
+            FROM client_public_key_supported_algorithms
+            WHERE code = :code
+            """, nativeQuery = true)
+    Optional<ClientPublicKeySupportedAlgorithmEntity> findByCode(
+            @Param("code") String code
+    );
+
+    @Query(value = """
+            SELECT *
+            FROM client_public_key_supported_algorithms
+            ORDER BY code
+            """, nativeQuery = true)
+    List<ClientPublicKeySupportedAlgorithmEntity> findAllSupportedAlgorithms();
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Clients\Infrastructure\Adapter\out\Persistance\Jpa\JpaRepository\ClientRedirectUriJpaRepository.java
+==================================================
+package com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.JpaRepository;
+
+
+import com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.Entities.ClientRedirectUriEntity;
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+
+public interface ClientRedirectUriJpaRepository
+        extends JpaRepository<ClientRedirectUriEntity, UUID> {
+
+    // Find redirect URI by its database ID
+    @Query(value = """
+            SELECT *
+            FROM client_redirect_uri
+            WHERE id = :id
+            """, nativeQuery = true)
+    Optional<ClientRedirectUriEntity> findRedirectUriById(
+            @Param("id") UUID id
+    );
+
+
+    // Find all redirect URIs registered for a Client
+    @Query(value = """
+            SELECT *
+            FROM client_redirect_uri
+            WHERE client_id = :clientId
+            ORDER BY created_at ASC, id ASC
+            """, nativeQuery = true)
+    List<ClientRedirectUriEntity> findAllRedirectUrisByClientId(
+            @Param("clientId") UUID clientId
+    );
+
+
+    // Check whether a redirect URI is already registered for a Client
+    @Query(value = """
+            SELECT EXISTS (
+                SELECT 1
+                FROM client_redirect_uri
+                WHERE client_id = :clientId
+                  AND redirect_uri = :redirectUri
+            )
+            """, nativeQuery = true)
+    boolean existsRedirectUriForClient(
+            @Param("clientId") UUID clientId,
+            @Param("redirectUri") String redirectUri
+    );
+
+
+    // Delete a redirect URI using its database ID
+    @Modifying
+    @Query(value = """
+            DELETE FROM client_redirect_uri
+            WHERE id = :id
+            """, nativeQuery = true)
+    int deleteRedirectUriById(
+            @Param("id") UUID id
+    );
+
+
+    // Delete all redirect URIs registered for a Client
+    @Modifying
+    @Query(value = """
+            DELETE FROM client_redirect_uri
+            WHERE client_id = :clientId
+            """, nativeQuery = true)
+    int deleteAllRedirectUrisByClientId(
+            @Param("clientId") UUID clientId
+    );
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Clients\Infrastructure\Adapter\out\Persistance\Jpa\JpaRepository\ClientRepository.java
+==================================================
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Clients\Infrastructure\Adapter\out\Persistance\Jpa\JpaRepository\ClientScopeJpaRepository.java
+==================================================
+
+package com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.JpaRepository;
+
+import com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.Entities.ClientScopeEntity;
+
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+
+public interface ClientScopeJpaRepository
+        extends JpaRepository<ClientScopeEntity, UUID> {
+
+    @Query(value = """
+            SELECT *
+            FROM client_scope
+            WHERE client_id = :clientId
+            AND scope_id = :scopeId
+            """, nativeQuery = true)
+    Optional<ClientScopeEntity> findByClientIdAndScopeId(
+            @Param("clientId") UUID clientId,
+            @Param("scopeId") UUID scopeId
+    );
+
+    @Query(value = """
+            SELECT *
+            FROM client_scope
+            WHERE client_id = :clientId
+            ORDER BY created_at
+            """, nativeQuery = true)
+    List<ClientScopeEntity> findAllByClientId(
+            @Param("clientId") UUID clientId
+    );
+
+    @Query(value = """
+            SELECT *
+            FROM client_scope
+            WHERE scope_id = :scopeId
+            ORDER BY created_at
+            """, nativeQuery = true)
+    List<ClientScopeEntity> findAllByScopeId(
+            @Param("scopeId") UUID scopeId
+    );
+
+    @Query(value = """
+            SELECT EXISTS (
+                SELECT 1
+                FROM client_scope
+                WHERE client_id = :clientId
+                AND scope_id = :scopeId
+            )
+            """, nativeQuery = true)
+    boolean existsByClientIdAndScopeId(
+            @Param("clientId") UUID clientId,
+            @Param("scopeId") UUID scopeId
+    );
+
+    @Modifying
+    @Query(value = """
+            DELETE FROM client_scope
+            WHERE client_id = :clientId
+            AND scope_id = :scopeId
+            """, nativeQuery = true)
+    int deleteByClientIdAndScopeId(
+            @Param("clientId") UUID clientId,
+            @Param("scopeId") UUID scopeId
+    );
+
+    @Modifying
+    @Query(value = """
+            DELETE FROM client_scope
+            WHERE client_id = :clientId
+            """, nativeQuery = true)
+    int deleteAllByClientId(
+            @Param("clientId") UUID clientId
+    );
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Clients\Infrastructure\Adapter\out\Persistance\Jpa\JpaRepository\OauthScopeJpaRepository.java
+==================================================
+
+package com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.JpaRepository;
+
+import com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.Entities.OauthScopeEntity;
+
+import org.springframework.data.jpa.repository.JpaRepository;
+
+import java.util.UUID;
+
+public interface OauthScopeJpaRepository
+        extends JpaRepository<OauthScopeEntity, UUID> {
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Clients\Infrastructure\Adapter\out\Persistance\Jpa\JpaRepository\PrivateClientAuthenticationJpaRepository.java
+==================================================
+
+package com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.JpaRepository;
+
+import com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.Entities.PrivateClientAuthenticationEntity;
+
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+
+import java.util.Optional;
+import java.util.UUID;
+
+public interface PrivateClientAuthenticationJpaRepository
+        extends JpaRepository<PrivateClientAuthenticationEntity, UUID> {
+
+    @Query(
+            value = """
+            SELECT *
+            FROM privateclient_authentication
+            WHERE client_id = :clientId
+            """,
+            nativeQuery = true
+    )
+    Optional<PrivateClientAuthenticationEntity> findByClientId(
+            @Param("clientId") UUID clientId
+    );
+
+    @Query(
+            value = """
+            SELECT EXISTS (
+                SELECT 1
+                FROM privateclient_authentication
+                WHERE client_id = :clientId
+            )
+            """,
+            nativeQuery = true
+    )
+    boolean existsByClientId(
+            @Param("clientId") UUID clientId
+    );
+
+    @Modifying
+    @Query(
+            value = """
+            DELETE FROM privateclient_authentication
+            WHERE client_id = :clientId
+            """,
+            nativeQuery = true
+    )
+    void deleteByClientId(
+            @Param("clientId") UUID clientId
+    );
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Clients\Infrastructure\Adapter\out\Persistance\Jpa\JpaRepository\PrivateClientAuthenticationMethodJpaRepository.java
+==================================================
+package com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.JpaRepository;
+
+import com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.Entities.PrivateClientAuthenticationMethodEntity;
+import org.springframework.data.jpa.repository.JpaRepository;
+
+import java.util.UUID;
+
+public interface PrivateClientAuthenticationMethodJpaRepository
+        extends JpaRepository<PrivateClientAuthenticationMethodEntity, UUID> {
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Clients\Infrastructure\Adapter\out\Persistance\Jpa\JpaRepository\SecretTokenAuthMethodJpaRepository.java
+==================================================
+
+package com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.JpaRepository;
+
+import com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.Entities.SecretTokenAuthMethodEntity;
+
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+
+import java.util.Optional;
+import java.util.UUID;
+
+public interface SecretTokenAuthMethodJpaRepository
+        extends JpaRepository<SecretTokenAuthMethodEntity, UUID> {
+
+    @Query(value = """
+            SELECT *
+            FROM secrettokenauthmethod
+            WHERE client_authentication_id = :clientAuthenticationId
+            """, nativeQuery = true)
+    Optional<SecretTokenAuthMethodEntity> findByClientAuthenticationId(
+            @Param("clientAuthenticationId") UUID clientAuthenticationId
+    );
+
+    @Query(value = """
+            SELECT EXISTS (
+                SELECT 1
+                FROM secrettokenauthmethod
+                WHERE client_authentication_id = :clientAuthenticationId
+            )
+            """, nativeQuery = true)
+    boolean existsByClientAuthenticationId(
+            @Param("clientAuthenticationId") UUID clientAuthenticationId
+    );
+
+    @Modifying
+    @Query(value = """
+            DELETE FROM secrettokenauthmethod
+            WHERE client_authentication_id = :clientAuthenticationId
+            """, nativeQuery = true)
+    int deleteByClientAuthenticationId(
+            @Param("clientAuthenticationId") UUID clientAuthenticationId
+    );
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Clients\Infrastructure\Adapter\out\Persistance\Jpa\Mapper\ClientMapper.java
+==================================================
+package com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.Mapper;
+
+import com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.Entities.ClientEntity;
+import com.example.IAM_SERVER.Clients.Domain.Model.Entity.Client;
+
+import org.springframework.stereotype.Component;
+
+@Component
+public class ClientMapper {
+
+    public ClientEntity toEntity(Client client) {
+
+        ClientEntity entity = ClientEntity.create();
+
+        entity.setRealmId(client.getRealmId());
+        entity.setClientId(client.getClientId());
+        entity.setName(client.getName());
+        entity.setClientType(client.getClientType());
+
+        return entity;
+    }
+
+    public Client toDomain(ClientEntity entity) {
+
+        return Client.reconstitute(
+                entity.getId(),
+                entity.getRealmId(),
+                entity.getClientId(),
+                entity.getName(),
+                entity.getClientType(),
+                entity.getCreatedAt(),
+                entity.getUpdatedAt()
+        );
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Clients\Infrastructure\Adapter\out\Persistance\Jpa\Mapper\ClientPublicKeyAuthenticationMapper.java
+==================================================
+package com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.Mapper;
+
+import com.example.IAM_SERVER.Clients.Domain.Model.Enum.ClientPublicKey;
+import com.example.IAM_SERVER.Clients.Domain.Model.Entity.ClientPublicKeyAuthentication;
+import com.example.IAM_SERVER.Clients.Domain.port.out.ClientPublicKeyAuthMethodPorts.ClientPublicKeyPemConverter;
+import com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.Entities.ClientPublicKeyAuthenticationEntity;
+import com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.Entities.ClientPublicKeySupportedAlgorithmEntity;
+import com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.Entities.PrivateClientAuthenticationEntity;
+
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Component;
+
+import java.security.PublicKey;
+
+@Component
+@RequiredArgsConstructor
+public class ClientPublicKeyAuthenticationMapper {
+
+    private final ClientPublicKeyPemConverter pemConverter;
+
+    // Domain -> Entity
+    public ClientPublicKeyAuthenticationEntity toEntity(
+            ClientPublicKeyAuthentication domain,
+            PrivateClientAuthenticationEntity clientAuthentication,
+            ClientPublicKeySupportedAlgorithmEntity supportedAlgorithm
+    ) {
+
+        ClientPublicKeyAuthenticationEntity entity =
+                new ClientPublicKeyAuthenticationEntity();
+
+        entity.setClientAuthentication(clientAuthentication);
+        entity.setKeyId(domain.getKeyId());
+        entity.setSupportedAlgorithm(supportedAlgorithm);
+
+        String publicKeyPem = pemConverter.encode(
+                domain.getPublicKey().getPublicKey()
+        );
+
+        entity.setPublicKey(publicKeyPem);
+
+        return entity;
+    }
+
+    // Entity -> Domain
+    public ClientPublicKeyAuthentication toDomain(
+            ClientPublicKeyAuthenticationEntity entity
+    ) {
+
+        PublicKey publicKey = pemConverter.decode(
+                entity.getPublicKey()
+        );
+
+        return ClientPublicKeyAuthentication.reconstitute(
+                entity.getKeyId(),
+                entity.getClientAuthentication().getId(),
+                entity.getSupportedAlgorithm().getId(),
+                ClientPublicKey.create(publicKey)
+        );
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Clients\Infrastructure\Adapter\out\Persistance\Jpa\Mapper\ClientPublicKeySupportedAlgorithmMapper.java
+==================================================
+
+package com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.Mapper;
+
+import com.example.IAM_SERVER.Clients.Domain.Model.Entity.ClientPublicKeySupportedAlgorithm;
+import com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.Entities.ClientPublicKeySupportedAlgorithmEntity;
+
+import org.springframework.stereotype.Component;
+
+@Component
+public class ClientPublicKeySupportedAlgorithmMapper {
+
+    public ClientPublicKeySupportedAlgorithm toDomain(
+            ClientPublicKeySupportedAlgorithmEntity entity
+    ) {
+        return ClientPublicKeySupportedAlgorithm.reconstitute(
+                entity.getId(),
+                entity.getCode(),
+                entity.getDescription()
+        );
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Clients\Infrastructure\Adapter\out\Persistance\Jpa\Mapper\ClientRedirectUriMapper.java
+==================================================
+
+package com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.Mapper;
+
+import com.example.IAM_SERVER.Clients.Domain.Model.Entity.ClientRedirectUri;
+import com.example.IAM_SERVER.Clients.Domain.Model.valueobjects.RedirectUri;
+
+import com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.Entities.ClientEntity;
+import com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.Entities.ClientRedirectUriEntity;
+
+import org.springframework.stereotype.Component;
+
+@Component
+public class ClientRedirectUriMapper {
+
+    public ClientRedirectUriEntity toEntity(
+            ClientRedirectUri domain,
+            ClientEntity clientEntity
+    ) {
+
+        ClientRedirectUriEntity entity =
+                ClientRedirectUriEntity.create();
+
+        entity.setClient(clientEntity);
+        entity.setRedirectUri(domain.getRedirectUri().value());
+
+        return entity;
+    }
+
+
+    public ClientRedirectUri toDomain(
+            ClientRedirectUriEntity entity
+    ) {
+
+        return ClientRedirectUri.reconstitute(
+                entity.getId(),
+                entity.getClient().getId(),
+                new RedirectUri(entity.getRedirectUri()),
+                entity.getCreatedAt(),
+                entity.getUpdatedAt()
+        );
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Clients\Infrastructure\Adapter\out\Persistance\Jpa\Mapper\ClientScopeMapper.java
+==================================================
+package com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.Mapper;
+
+import com.example.IAM_SERVER.Clients.Domain.Model.Entity.ClientScope;
+import com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.Entities.ClientEntity;
+import com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.Entities.ClientScopeEntity;
+import com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.Entities.OauthScopeEntity;
+import org.springframework.stereotype.Component;
+
+@Component
+public class ClientScopeMapper {
+
+    // Domain -> JPA Entity
+    public ClientScopeEntity toEntity(
+            ClientScope domain,
+            ClientEntity client,
+            OauthScopeEntity scope
+    ) {
+
+        ClientScopeEntity entity = new ClientScopeEntity();
+
+        entity.setClient(client);
+        entity.setScope(scope);
+
+        return entity;
+    }
+
+    // JPA Entity -> Domain
+    public ClientScope toDomain(ClientScopeEntity entity) {
+
+        return ClientScope.reconstitute(
+                entity.getId(),
+                entity.getClient().getId(),
+                entity.getScope().getId(),
+                entity.getCreatedAt()
+        );
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Clients\Infrastructure\Adapter\out\Persistance\Jpa\Mapper\OauthScopeMapper.java
+==================================================
+
+package com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.Mapper;
+
+
+import com.example.IAM_SERVER.Clients.Domain.Model.Entity.OauthScope;
+import com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.Entities.OauthScopeEntity;
+import org.springframework.stereotype.Component;
+
+@Component
+public class OauthScopeMapper {
+
+    public OauthScope toDomain(OauthScopeEntity entity) {
+
+        return OauthScope.reconstitute(
+                entity.getId(),
+                entity.getCode(),
+                entity.getDescription(),
+                entity.getCreatedAt()
+        );
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Clients\Infrastructure\Adapter\out\Persistance\Jpa\Mapper\PrivateClientAuthenticationMapper.java
+==================================================
+
+package com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.Mapper;
+
+import com.example.IAM_SERVER.Clients.Domain.Model.Entity.PrivateClientAuthentication;
+import com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.Entities.ClientEntity;
+import com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.Entities.PrivateClientAuthenticationEntity;
+import com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.Entities.PrivateClientAuthenticationMethodEntity;
+
+import org.springframework.stereotype.Component;
+
+@Component
+public class PrivateClientAuthenticationMapper {
+
+    public PrivateClientAuthenticationEntity toEntity(
+            PrivateClientAuthentication domain,
+            ClientEntity client,
+            PrivateClientAuthenticationMethodEntity authenticationMethod
+    ) {
+
+        PrivateClientAuthenticationEntity entity =
+                new PrivateClientAuthenticationEntity();
+
+        entity.setClient(client);
+        entity.setAuthenticationMethod(authenticationMethod);
+
+        return entity;
+    }
+
+    public PrivateClientAuthentication toDomain(
+            PrivateClientAuthenticationEntity entity
+    ) {
+
+        return PrivateClientAuthentication.reconstitute(
+                entity.getId(),
+                entity.getClient().getId(),
+                entity.getAuthenticationMethod().getId(),
+                entity.getCreatedAt()
+        );
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Clients\Infrastructure\Adapter\out\Persistance\Jpa\Mapper\PrivateClientAuthenticationMethodMapper.java
+==================================================
+package com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.Mapper;
+
+import com.example.IAM_SERVER.Clients.Domain.Model.Entity.PrivateClientAuthenticationMethod;
+import com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.Entities.PrivateClientAuthenticationMethodEntity;
+import org.springframework.stereotype.Component;
+
+@Component
+public class PrivateClientAuthenticationMethodMapper {
+
+    public PrivateClientAuthenticationMethod toDomain(
+            PrivateClientAuthenticationMethodEntity entity
+    ) {
+        return PrivateClientAuthenticationMethod.reconstitute(
+                entity.getId(),
+                entity.getCode(),
+                entity.getDescription(),
+                entity.getCreatedAt(),
+                entity.getUpdatedAt()
+        );
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Clients\Infrastructure\Adapter\out\Persistance\Jpa\Mapper\SecretTokenAuthMethodMapper.java
+==================================================
+
+package com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.Mapper;
+
+import com.example.IAM_SERVER.Clients.Domain.Model.Entity.SecretTokenAuthMethod;
+import com.example.IAM_SERVER.Clients.Domain.Model.valueobjects.SecretHash;
+import com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.Entities.SecretTokenAuthMethodEntity;
+import com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.Persistance.Jpa.Entities.PrivateClientAuthenticationEntity;
+
+import org.springframework.stereotype.Component;
+
+@Component
+public class SecretTokenAuthMethodMapper {
+
+    public SecretTokenAuthMethodEntity toEntity(
+            SecretTokenAuthMethod domain,
+            PrivateClientAuthenticationEntity clientAuthentication
+    ) {
+        SecretTokenAuthMethodEntity entity =
+                new SecretTokenAuthMethodEntity();
+
+        entity.setClientAuthentication(clientAuthentication);
+
+        entity.setSecretHash(
+                domain.getSecretHash().value()
+        );
+
+        return entity;
+    }
+
+    public SecretTokenAuthMethod toDomain(
+            SecretTokenAuthMethodEntity entity
+    ) {
+        SecretHash secretHash = new SecretHash(
+                entity.getSecretHash()
+        );
+
+        return SecretTokenAuthMethod.reconstitute(
+                entity.getId(),
+                entity.getClientAuthentication().getId(),
+                secretHash,
+                entity.getCreatedAt(),
+                entity.getUpdatedAt()
+        );
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Clients\Infrastructure\Adapter\out\PublicKeyAuthMethodadapters\RsaClientPublicKeyPemConverter.java
+==================================================
+package com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.PublicKeyAuthMethodadapters;
+
+import com.example.IAM_SERVER.Clients.Domain.Exceptions.ClientDomainException;
+import com.example.IAM_SERVER.Clients.Domain.port.out.ClientPublicKeyAuthMethodPorts.ClientPublicKeyPemConverter;
+import org.springframework.stereotype.Component;
+
+import java.security.KeyFactory;
+import java.security.PublicKey;
+import java.security.spec.X509EncodedKeySpec;
+import java.util.Base64;
+
+@Component
+public final class RsaClientPublicKeyPemConverter
+        implements ClientPublicKeyPemConverter {
+
+    private static final String PEM_HEADER =
+            "-----BEGIN PUBLIC KEY-----";
+
+    private static final String PEM_FOOTER =
+            "-----END PUBLIC KEY-----";
+
+    private static final int MAXIMUM_PEM_LENGTH = 16_384;
+
+    @Override
+    public PublicKey decode(String pem) {
+
+        if (pem == null || pem.isBlank()) {
+            throw new ClientDomainException(
+                    "EMPTY_PUBLIC_KEY_PEM",
+                    "Public key PEM cannot be empty."
+            );
+        }
+
+        if (pem.length() > MAXIMUM_PEM_LENGTH) {
+            throw new ClientDomainException(
+                    "PUBLIC_KEY_PEM_TOO_LARGE",
+                    "Public key PEM exceeds the maximum allowed size."
+            );
+        }
+
+        String normalizedPem = pem.trim();
+
+        if (!normalizedPem.startsWith(PEM_HEADER)
+                || !normalizedPem.endsWith(PEM_FOOTER)) {
+
+            throw new ClientDomainException(
+                    "INVALID_PUBLIC_KEY_PEM_STRUCTURE",
+                    "Invalid public key PEM structure."
+            );
+        }
+
+        String base64Content = normalizedPem
+                .substring(
+                        PEM_HEADER.length(),
+                        normalizedPem.length() - PEM_FOOTER.length()
+                )
+                .replaceAll("\\s", "");
+
+        if (base64Content.isEmpty()) {
+            throw new ClientDomainException(
+                    "EMPTY_PUBLIC_KEY_PEM_CONTENT",
+                    "Public key PEM contains no key data."
+            );
+        }
+
+        try {
+
+            byte[] decodedBytes =
+                    Base64.getDecoder().decode(base64Content);
+
+            X509EncodedKeySpec keySpec =
+                    new X509EncodedKeySpec(decodedBytes);
+
+            KeyFactory keyFactory = KeyFactory.getInstance("RSA");
+
+            return keyFactory.generatePublic(keySpec);
+
+        } catch (Exception exception) {
+
+            throw new ClientDomainException(
+                    "INVALID_RSA_PUBLIC_KEY_PEM",
+                    "Invalid RSA public key PEM."
+            );
+        }
+    }
+
+    @Override
+    public String encode(PublicKey publicKey) {
+
+        if (publicKey == null
+                || !"RSA".equalsIgnoreCase(publicKey.getAlgorithm())) {
+
+            throw new ClientDomainException(
+                    "INVALID_RSA_PUBLIC_KEY",
+                    "A valid RSA public key is required."
+            );
+        }
+
+        String base64 = Base64.getMimeEncoder(
+                64,
+                new byte[]{'\n'}
+        ).encodeToString(publicKey.getEncoded());
+
+        return PEM_HEADER + "\n"
+                + base64 + "\n"
+                + PEM_FOOTER;
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Clients\Infrastructure\Adapter\out\PublicKeyAuthMethodadapters\RsaClientPublicKeyValidator.java
+==================================================
+package com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.PublicKeyAuthMethodadapters;
+
+import com.example.IAM_SERVER.Clients.Domain.Exceptions.ClientDomainException;
+import com.example.IAM_SERVER.Clients.Domain.Model.Enum.ClientPublicKey;
+import com.example.IAM_SERVER.Clients.Domain.Model.Entity.ClientPublicKeySupportedAlgorithm;
+import com.example.IAM_SERVER.Clients.Domain.port.out.ClientPublicKeyAuthMethodPorts.ClientPublicKeyValidator;
+import org.springframework.stereotype.Component;
+
+import java.security.PublicKey;
+import java.security.interfaces.RSAPublicKey;
+
+@Component
+public final class RsaClientPublicKeyValidator
+        implements ClientPublicKeyValidator {
+
+    private static final int MINIMUM_RSA_KEY_SIZE = 3072;
+
+    @Override
+    public ClientPublicKey validate(
+            PublicKey publicKey,
+            ClientPublicKeySupportedAlgorithm algorithm
+    ) {
+
+        if (publicKey == null || algorithm == null) {
+            throw new ClientDomainException(
+                    "INVALID_PUBLIC_KEY_VALIDATION_INPUT",
+                    "Public key and signing algorithm are required."
+            );
+        }
+
+        String algorithmCode = algorithm.getCode();
+
+        if (!algorithmCode.equals("RS256")
+                && !algorithmCode.equals("RS384")
+                && !algorithmCode.equals("RS512")) {
+
+            throw new ClientDomainException(
+                    "UNSUPPORTED_RSA_SIGNING_ALGORITHM",
+                    "Unsupported RSA signing algorithm: " + algorithmCode
+            );
+        }
+
+        if (!(publicKey instanceof RSAPublicKey rsaPublicKey)) {
+
+            throw new ClientDomainException(
+                    "INVALID_RSA_PUBLIC_KEY_TYPE",
+                    "The selected algorithm requires an RSA public key."
+            );
+        }
+
+        if (rsaPublicKey.getModulus().bitLength() < MINIMUM_RSA_KEY_SIZE) {
+
+            throw new ClientDomainException(
+                    "RSA_PUBLIC_KEY_TOO_SMALL",
+                    "RSA public key must be at least 3072 bits."
+            );
+        }
+
+        return ClientPublicKey.create(publicKey);
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Clients\Infrastructure\Adapter\out\SecretTokenMethod\Argon2ClientSecretHasher.java
+==================================================
+package com.example.IAM_SERVER.Clients.Infrastructure.Adapter.out.SecretTokenMethod;
+
+import com.example.IAM_SERVER.Clients.Domain.Exceptions.ClientDomainException;
+import com.example.IAM_SERVER.Clients.Domain.port.out.ClientSecretAuthPort.ClientSecretHasher;
+import com.example.IAM_SERVER.Clients.Domain.Model.valueobjects.SecretHash;
+import org.springframework.security.crypto.argon2.Argon2PasswordEncoder;
+import org.springframework.stereotype.Component;
+
+@Component
+public final class Argon2ClientSecretHasher implements ClientSecretHasher {
+
+    private final Argon2PasswordEncoder passwordEncoder;
+
+    public Argon2ClientSecretHasher() {
+        this.passwordEncoder =
+                Argon2PasswordEncoder.defaultsForSpringSecurity_v5_8();
+    }
+
+    @Override
+    public SecretHash hash(String rawSecret) {
+
+        if (rawSecret == null || rawSecret.isBlank()) {
+            throw new ClientDomainException(
+                    "INVALID_CLIENT_SECRET",
+                    "Client secret cannot be empty."
+            );
+        }
+
+        String encodedHash = passwordEncoder.encode(rawSecret);
+
+        return new SecretHash(encodedHash);
+    }
+
+    @Override
+    public boolean matches(String rawSecret, SecretHash storedHash) {
+
+        if (rawSecret == null || storedHash == null) {
+            return false;
+        }
+
+        return passwordEncoder.matches(
+                rawSecret,
+                storedHash.value()
+        );
+    }
+}

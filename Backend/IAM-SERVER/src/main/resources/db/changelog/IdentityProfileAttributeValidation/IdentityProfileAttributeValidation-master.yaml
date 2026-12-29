@@ -1,0 +1,6 @@
+databaseChangeLog:
+  - include:
+      file: db/changelog/IdentityProfileAttributeValidation/IdentityProfileAttributeValidation-001-creattable.sql
+  - include:
+      file:
+        db/changelog/IdentityProfileAttributeValidation/IdentityProfileAttributeValidation-002-dropallvalidatorstable.sql

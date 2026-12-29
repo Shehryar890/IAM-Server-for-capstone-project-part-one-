@@ -1,0 +1,5 @@
+databaseChangeLog:
+  - include:
+      file: db/changelog/IdentityProfileValidatorDatatype/IdentityProfileValidatorDatatype-001-createtable.sql
+  - include:
+      file: db/changelog/IdentityProfileValidatorDatatype/IdentityProfileValidatorDatatype-002-insert-supported-mappings.sql

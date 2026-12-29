@@ -166,14 +166,14 @@ public class Realm {
 
         return description;
     }
-public boolean isenabled(){
-        if(this.enabled){
-            return true;
-        }
-        else{
-            return false;
-
-        }}
+//public boolean isenabled(){
+//        if(this.enabled){
+//            return true;
+//        }
+//        else{
+//            return false;
+////
+//        }}
     // Read-only accessors
 
     public UUID getRealmId() {

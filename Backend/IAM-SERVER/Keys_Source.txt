@@ -1,0 +1,5153 @@
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Keys\adapters\in\RefreshTokenController.java
+==================================================
+
+package com.example.IAM_SERVER.Keys.adapters.in;
+
+import com.example.IAM_SERVER.Keys.Config.CookieProperties;
+
+import com.example.IAM_SERVER.Keys.Dtos.RefreshAuthenticationResult;
+import com.example.IAM_SERVER.Keys.domain.ports.out.RefreshTokenRotationPort;
+import lombok.RequiredArgsConstructor;
+
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseCookie;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.*;
+
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+
+@RestController
+@RequestMapping("/api/v1/auth")
+@RequiredArgsConstructor
+public class RefreshTokenController {
+
+    private final RefreshTokenRotationPort refreshTokenRotationPort;
+    private final CookieProperties cookieProperties;
+    private final Clock clock;
+
+    @PostMapping("/refresh")
+    public ResponseEntity<Void> refreshToken(
+
+            @CookieValue(
+                    name = "${iam.cookies.refresh-token.name}",
+                    required = false
+            )
+            String rawRefreshToken
+
+    ) {
+
+        // 1. Execute the refresh-token rotation use case.
+        RefreshAuthenticationResult result =
+                refreshTokenRotationPort.rotateRefreshToken(rawRefreshToken);
+
+        // 2. Get the current time.
+        Instant now = clock.instant();
+
+        // 3. Calculate remaining lifetime of both tokens.
+        Duration accessTokenMaxAge = Duration.between(
+                now,
+                result.accessToken().expiresAt()
+        );
+
+        Duration refreshTokenMaxAge = Duration.between(
+                now,
+                result.refreshToken().expiresAt()
+        );
+
+        // 4. Validate access-token lifetime.
+        if (accessTokenMaxAge.isNegative()
+                || accessTokenMaxAge.getSeconds() <= 0) {
+
+            throw new IllegalStateException(
+                    "Generated access token has expired or has insufficient remaining lifetime"
+            );
+        }
+
+        // 5. Validate refresh-token lifetime.
+        if (refreshTokenMaxAge.isNegative()
+                || refreshTokenMaxAge.getSeconds() <= 0) {
+
+            throw new IllegalStateException(
+                    "Generated refresh token has expired or has insufficient remaining lifetime"
+            );
+        }
+
+        // 6. Get cookie configuration.
+        CookieProperties.AccessTokenCookie accessConfig =
+                cookieProperties.getAccessToken();
+
+        CookieProperties.RefreshTokenCookie refreshConfig =
+                cookieProperties.getRefreshToken();
+
+        // 7. Create access-token cookie.
+        ResponseCookie accessTokenCookie = ResponseCookie
+                .from(
+                        accessConfig.getName(),
+                        result.accessToken().token()
+                )
+                .httpOnly(cookieProperties.isHttpOnly())
+                .secure(cookieProperties.isSecure())
+                .sameSite(cookieProperties.getSameSite())
+                .path(accessConfig.getPath())
+                .maxAge(accessTokenMaxAge)
+                .build();
+
+        // 8. Create refresh-token cookie.
+        ResponseCookie refreshTokenCookie = ResponseCookie
+                .from(
+                        refreshConfig.getName(),
+                        result.refreshToken().token()
+                )
+                .httpOnly(cookieProperties.isHttpOnly())
+                .secure(cookieProperties.isSecure())
+                .sameSite(cookieProperties.getSameSite())
+                .path(refreshConfig.getPath())
+                .maxAge(refreshTokenMaxAge)
+                .build();
+
+        // 9. Add both cookies to the HTTP response.
+        HttpHeaders headers = new HttpHeaders();
+
+        headers.add(
+                HttpHeaders.SET_COOKIE,
+                accessTokenCookie.toString()
+        );
+
+        headers.add(
+                HttpHeaders.SET_COOKIE,
+                refreshTokenCookie.toString()
+        );
+
+        // 10. Return successful response.
+        return new ResponseEntity<>(
+                null,
+                headers,
+                HttpStatus.OK
+        );
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Keys\adapters\in\RevokeRefreshTokenFamilyController.java
+==================================================
+
+package com.example.IAM_SERVER.Keys.adapters.in;
+
+import com.example.IAM_SERVER.Keys.Config.CookieProperties;
+import com.example.IAM_SERVER.Keys.domain.ports.in.RevokeRefreshTokenFamilyPort;
+
+import lombok.RequiredArgsConstructor;
+
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseCookie;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.*;
+
+import java.time.Duration;
+
+@RestController
+@RequestMapping("/api/v1/auth")
+@RequiredArgsConstructor
+public class RevokeRefreshTokenFamilyController {
+
+    private final RevokeRefreshTokenFamilyPort revokeRefreshTokenFamilyPort;
+    private final CookieProperties cookieProperties;
+
+    @PostMapping("/logout")
+    public ResponseEntity<Void> logout(
+            @CookieValue(
+                    name = "${iam.cookies.refresh-token.name}",
+                    required = false
+            )
+            String rawRefreshToken
+    ) {
+
+        // 1. Revoke the refresh-token family.
+        if (rawRefreshToken != null && !rawRefreshToken.isBlank()) {
+            revokeRefreshTokenFamilyPort.revokeFamily(rawRefreshToken);
+        }
+
+        // 2. Read cookie configurations.
+        CookieProperties.AccessTokenCookie accessConfig =
+                cookieProperties.getAccessToken();
+
+        CookieProperties.RefreshTokenCookie refreshConfig =
+                cookieProperties.getRefreshToken();
+
+        // 3. Expire the access-token cookie.
+        ResponseCookie accessTokenCookie = ResponseCookie
+                .from(accessConfig.getName(), "")
+                .httpOnly(cookieProperties.isHttpOnly())
+                .secure(cookieProperties.isSecure())
+                .sameSite(cookieProperties.getSameSite())
+                .path(accessConfig.getPath())
+                .maxAge(Duration.ZERO)
+                .build();
+
+        // 4. Expire the refresh-token cookie.
+        ResponseCookie refreshTokenCookie = ResponseCookie
+                .from(refreshConfig.getName(), "")
+                .httpOnly(cookieProperties.isHttpOnly())
+                .secure(cookieProperties.isSecure())
+                .sameSite(cookieProperties.getSameSite())
+                .path(refreshConfig.getPath())
+                .maxAge(Duration.ZERO)
+                .build();
+
+        // 5. Send both cookie expiration instructions.
+        HttpHeaders headers = new HttpHeaders();
+
+        headers.add(HttpHeaders.SET_COOKIE, accessTokenCookie.toString());
+        headers.add(HttpHeaders.SET_COOKIE, refreshTokenCookie.toString());
+
+        // 6. Return successful logout.
+        return new ResponseEntity<>(
+                null,
+                headers,
+                HttpStatus.NO_CONTENT
+        );
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Keys\adapters\out\GeneratePassword.java
+==================================================
+package com.example.IAM_SERVER.Keys.adapters.out;
+
+import java.security.SecureRandom;
+import java.util.Arrays;
+import java.util.Base64;
+
+public final class GeneratePassword  {
+    private final static int  arrayofbytelength = 32 ;
+private final static SecureRandom randombytes = new SecureRandom();
+
+
+private GeneratePassword(){
+
+}
+    public static byte[] generate() {
+        byte[] arrayofbytes = new byte[arrayofbytelength];
+
+        try{
+
+
+
+            randombytes.nextBytes(arrayofbytes);
+            return arrayofbytes;
+        } catch (Exception e) {
+    Arrays.fill(arrayofbytes, (byte) 0);
+   throw e ;
+}
+
+        }
+
+
+    }
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Keys\adapters\out\RsaGenerateKeys.java
+==================================================
+package com.example.IAM_SERVER.Keys.adapters.out;
+
+
+
+
+import com.example.IAM_SERVER.Keys.domain.model.Algoritham;
+
+import com.example.IAM_SERVER.Keys.domain.ports.out.concretInterfaces.GenerateKeys.GenerateJwtKeys;
+
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
+import java.security.NoSuchAlgorithmException;
+
+public class RsaGenerateKeys implements GenerateJwtKeys {
+
+    private final  Algoritham algoritham;
+
+    public RsaGenerateKeys(Algoritham algoritham){
+        this.algoritham = algoritham;
+    }
+
+
+
+    @Override
+    public KeyPair generatekey() {
+        try {
+            KeyPairGenerator generator =
+                    KeyPairGenerator.getInstance(algoritham.name());
+
+            generator.initialize(3072);
+
+            return generator.generateKeyPair();
+
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException(
+                    "RSA key generation failed", e);
+        }
+    }
+}
+
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Keys\adapters\out\EncryptionKeyAdapters\GenerateKeyPair\AesGcmKeyEncryptor.java
+==================================================
+
+package com.example.IAM_SERVER.Keys.adapters.out.EncryptionKeyAdapters.GenerateKeyPair;
+
+
+
+import com.example.IAM_SERVER.Keys.domain.ports.out.DekKeyEncryptor;
+
+import javax.crypto.AEADBadTagException;
+import javax.crypto.Cipher;
+import javax.crypto.SecretKey;
+import javax.crypto.spec.GCMParameterSpec;
+import java.nio.ByteBuffer;
+import java.security.GeneralSecurityException;
+import java.security.KeyFactory;
+import java.security.PrivateKey;
+import java.security.SecureRandom;
+import java.security.spec.PKCS8EncodedKeySpec;
+import java.util.Arrays;
+import java.util.Base64;
+import java.util.Objects;
+
+public final class AesGcmKeyEncryptor implements DekKeyEncryptor {
+
+    private static final String TRANSFORMATION = "AES/GCM/NoPadding";
+    private static final String ALGORITHM = "AES";
+    private static final String RSA_ALGORITHM = "RSA";
+
+    private static final int KEY_SIZE_BYTES = 32;
+    private static final int NONCE_LENGTH_BYTES = 12;
+    private static final int TAG_LENGTH_BITS = 128;
+    private static final int TAG_LENGTH_BYTES = TAG_LENGTH_BITS / 8;
+
+    private static final byte VERSION = 1;
+
+    private final SecureRandom secureRandom = new SecureRandom();
+
+    @Override
+    public String encrypt(SecretKey dek, PrivateKey privateKey) {
+        validateKey(dek);
+        Objects.requireNonNull(privateKey, "Private key must not be null.");
+
+        if (!RSA_ALGORITHM.equalsIgnoreCase(privateKey.getAlgorithm())) {
+            throw new IllegalArgumentException(
+                    "An RSA private key is required."
+            );
+        }
+
+        byte[] privateKeyBytes = privateKey.getEncoded();
+
+        if (privateKeyBytes == null) {
+            throw new IllegalArgumentException(
+                    "Private key encoding is not available."
+            );
+        }
+
+        try {
+            byte[] nonce = new byte[NONCE_LENGTH_BYTES];
+            secureRandom.nextBytes(nonce);
+
+            Cipher cipher = Cipher.getInstance(TRANSFORMATION);
+
+            cipher.init(
+                    Cipher.ENCRYPT_MODE,
+                    dek,
+                    new GCMParameterSpec(TAG_LENGTH_BITS, nonce)
+            );
+
+            cipher.updateAAD(new byte[]{VERSION});
+
+            byte[] ciphertext = cipher.doFinal(privateKeyBytes);
+
+            // Format: version | nonce | ciphertext + authentication tag
+            ByteBuffer payload = ByteBuffer.allocate(
+                    1 + NONCE_LENGTH_BYTES + ciphertext.length
+            );
+
+            payload.put(VERSION);
+            payload.put(nonce);
+            payload.put(ciphertext);
+
+            return Base64.getEncoder().encodeToString(payload.array());
+
+        } catch (GeneralSecurityException exception) {
+            throw new IllegalStateException(
+                    "RSA private-key encryption failed.",
+                    exception
+            );
+        } finally {
+            Arrays.fill(privateKeyBytes, (byte) 0);
+        }
+    }
+
+    @Override
+    public PrivateKey decrypt(SecretKey dek, String encryptedPayload) {
+        validateKey(dek);
+
+        Objects.requireNonNull(
+                encryptedPayload,
+                "Encrypted payload must not be null."
+        );
+
+        final byte[] payload;
+
+        try {
+            payload = Base64.getDecoder().decode(encryptedPayload);
+        } catch (IllegalArgumentException exception) {
+            throw new IllegalArgumentException(
+                    "Encrypted payload is not valid Base64.",
+                    exception
+            );
+        }
+
+        int minimumLength =
+                1 + NONCE_LENGTH_BYTES + TAG_LENGTH_BYTES;
+
+        if (payload.length < minimumLength) {
+            throw new IllegalArgumentException(
+                    "Encrypted payload is incomplete."
+            );
+        }
+
+        ByteBuffer buffer = ByteBuffer.wrap(payload);
+
+        byte version = buffer.get();
+
+        if (version != VERSION) {
+            throw new IllegalArgumentException(
+                    "Unsupported encrypted payload version."
+            );
+        }
+
+        byte[] nonce = new byte[NONCE_LENGTH_BYTES];
+        buffer.get(nonce);
+
+        byte[] ciphertext = new byte[buffer.remaining()];
+        buffer.get(ciphertext);
+
+        byte[] privateKeyBytes = null;
+
+        try {
+            Cipher cipher = Cipher.getInstance(TRANSFORMATION);
+
+            cipher.init(
+                    Cipher.DECRYPT_MODE,
+                    dek,
+                    new GCMParameterSpec(TAG_LENGTH_BITS, nonce)
+            );
+
+            cipher.updateAAD(new byte[]{version});
+
+            // Recover the encoded RSA private key.
+            privateKeyBytes = cipher.doFinal(ciphertext);
+
+            // Reconstruct the Java PrivateKey object.
+            PKCS8EncodedKeySpec keySpec =
+                    new PKCS8EncodedKeySpec(privateKeyBytes);
+
+            return KeyFactory.getInstance(RSA_ALGORITHM)
+                    .generatePrivate(keySpec);
+
+        } catch (AEADBadTagException exception) {
+            throw new IllegalArgumentException(
+                    "AES-GCM authentication failed: wrong DEK or modified payload.",
+                    exception
+            );
+        } catch (GeneralSecurityException exception) {
+            throw new IllegalStateException(
+                    "Private-key decryption or reconstruction failed.",
+                    exception
+            );
+        } finally {
+            if (privateKeyBytes != null) {
+                Arrays.fill(privateKeyBytes, (byte) 0);
+            }
+        }
+    }
+
+    private static void validateKey(SecretKey key) {
+        Objects.requireNonNull(key, "DEK must not be null.");
+
+        if (!ALGORITHM.equalsIgnoreCase(key.getAlgorithm())) {
+            throw new IllegalArgumentException(
+                    "An AES-256 DEK is required."
+            );
+        }
+
+        byte[] encoded = key.getEncoded();
+
+        if (encoded == null) {
+            throw new IllegalArgumentException(
+                    "AES key material is not exportable."
+            );
+        }
+
+        try {
+            if (encoded.length != KEY_SIZE_BYTES) {
+                throw new IllegalArgumentException(
+                        "DEK must be exactly 256 bits."
+                );
+            }
+        } finally {
+            Arrays.fill(encoded, (byte) 0);
+        }
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Keys\adapters\out\EncryptionKeyAdapters\GenerateKeyPair\AesGcmKeyGeneratorAdapter.java
+==================================================
+
+package com.example.IAM_SERVER.Keys.adapters.out.EncryptionKeyAdapters.GenerateKeyPair;
+
+import com.example.IAM_SERVER.Keys.domain.ports.out.GenerateDekKey;
+
+import javax.crypto.KeyGenerator;
+import javax.crypto.SecretKey;
+import java.security.GeneralSecurityException;
+
+public final class AesGcmKeyGeneratorAdapter implements GenerateDekKey {
+
+    private static final String ALGORITHM = "AES";
+    private static final int KEY_SIZE_BITS = 256;
+
+    @Override
+    public SecretKey generate() {
+        try {
+            KeyGenerator keyGenerator =
+                    KeyGenerator.getInstance(ALGORITHM);
+
+            keyGenerator.init(KEY_SIZE_BITS);
+
+            return keyGenerator.generateKey();
+
+        } catch (GeneralSecurityException exception) {
+            throw new IllegalStateException(
+                    "Failed to generate AES-256 DEK.",
+                    exception
+            );
+        }
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Keys\adapters\out\EncryptionKeyAdapters\GenerateKeyPair\AesGcmMasterEncryptionKeyManager.java
+==================================================
+
+package com.example.IAM_SERVER.Keys.adapters.out.EncryptionKeyAdapters.GenerateKeyPair;
+
+
+
+import com.example.IAM_SERVER.Keys.domain.ports.out.MasterEncryptionKeyManager;
+
+import javax.crypto.AEADBadTagException;
+import javax.crypto.Cipher;
+import javax.crypto.SecretKey;
+import javax.crypto.spec.GCMParameterSpec;
+import javax.crypto.spec.SecretKeySpec;
+import java.nio.ByteBuffer;
+import java.security.GeneralSecurityException;
+import java.security.SecureRandom;
+import java.util.Arrays;
+import java.util.Base64;
+import java.util.Objects;
+
+public final class AesGcmMasterEncryptionKeyManager
+        implements MasterEncryptionKeyManager {
+
+    private static final String TRANSFORMATION = "AES/GCM/NoPadding";
+
+    private static final int NONCE_LENGTH_BYTES = 12;
+    private static final int TAG_LENGTH_BITS = 128;
+    private static final int TAG_LENGTH_BYTES = TAG_LENGTH_BITS / 8;
+
+    private static final byte FORMAT_VERSION = 1;
+
+    private final SecretKey secretKey;
+    private final SecureRandom secureRandom;
+
+    public AesGcmMasterEncryptionKeyManager(SecretKey encryptionKey) {
+        Objects.requireNonNull(
+                encryptionKey,
+                "Encryption key must not be null."
+        );
+
+        if (!"AES".equalsIgnoreCase(encryptionKey.getAlgorithm())) {
+            throw new IllegalArgumentException(
+                    "A valid AES key is required."
+            );
+        }
+
+        this.secretKey = encryptionKey;
+        this.secureRandom = new SecureRandom();
+    }
+
+
+    private String encryptBytes(byte[] plaintext) {
+        Objects.requireNonNull(
+                plaintext,
+                "Plaintext must not be null."
+        );
+
+        byte[] nonce = new byte[NONCE_LENGTH_BYTES];
+        secureRandom.nextBytes(nonce);
+
+        try {
+            Cipher cipher = Cipher.getInstance(TRANSFORMATION);
+
+            cipher.init(
+                    Cipher.ENCRYPT_MODE,
+                    secretKey,
+                    new GCMParameterSpec(TAG_LENGTH_BITS, nonce)
+            );
+
+            // Authenticate the format version.
+            cipher.updateAAD(new byte[]{FORMAT_VERSION});
+
+            byte[] ciphertext = cipher.doFinal(plaintext);
+
+            ByteBuffer payload = ByteBuffer.allocate(
+                    1 + NONCE_LENGTH_BYTES + ciphertext.length
+            );
+
+            payload.put(FORMAT_VERSION);
+            payload.put(nonce);
+            payload.put(ciphertext);
+
+            return Base64.getEncoder()
+                    .encodeToString(payload.array());
+
+        } catch (GeneralSecurityException exception) {
+            throw new EncryptionFailureException(
+                    "Encryption failed.",
+                    exception
+            );
+        }
+    }
+
+
+    private byte[] decryptBytes(String encryptedPayload) {
+        if (encryptedPayload == null || encryptedPayload.isBlank()) {
+            throw new IllegalArgumentException(
+                    "Encrypted payload must not be blank."
+            );
+        }
+
+        final byte[] payload;
+
+        try {
+            payload = Base64.getDecoder().decode(encryptedPayload);
+        } catch (IllegalArgumentException exception) {
+            throw new DecryptionFailureException(
+                    "Encrypted payload is not valid Base64.",
+                    exception
+            );
+        }
+
+        if (payload.length <
+                1 + NONCE_LENGTH_BYTES + TAG_LENGTH_BYTES) {
+            throw new DecryptionFailureException(
+                    "Encrypted payload is incomplete."
+            );
+        }
+
+        ByteBuffer buffer = ByteBuffer.wrap(payload);
+        byte version = buffer.get();
+
+        if (version != FORMAT_VERSION) {
+            throw new DecryptionFailureException(
+                    "Unsupported encrypted payload version."
+            );
+        }
+
+        byte[] nonce = new byte[NONCE_LENGTH_BYTES];
+        buffer.get(nonce);
+
+        byte[] ciphertext = new byte[buffer.remaining()];
+        buffer.get(ciphertext);
+
+        try {
+            Cipher cipher = Cipher.getInstance(TRANSFORMATION);
+
+            cipher.init(
+                    Cipher.DECRYPT_MODE,
+                    secretKey,
+                    new GCMParameterSpec(TAG_LENGTH_BITS, nonce)
+            );
+
+            // Must match the AAD used during encryption.
+            cipher.updateAAD(new byte[]{version});
+
+            return cipher.doFinal(ciphertext);
+
+        } catch (AEADBadTagException exception) {
+            throw new DecryptionFailureException(
+                    "Authentication failed: wrong key or modified payload.",
+                    exception
+            );
+        } catch (GeneralSecurityException exception) {
+            throw new DecryptionFailureException(
+                    "Decryption failed.",
+                    exception
+            );
+        }
+    }
+
+    @Override
+    public String encrypt(SecretKey dek) {
+        Objects.requireNonNull(dek, "DEK must not be null.");
+
+        if (!"AES".equalsIgnoreCase(dek.getAlgorithm())) {
+            throw new IllegalArgumentException(
+                    "A valid AES DEK is required."
+            );
+        }
+
+        byte[] dekBytes = dek.getEncoded();
+
+        if (dekBytes == null || dekBytes.length != 32) {
+            throw new IllegalArgumentException(
+                    "A 256-bit AES DEK is required."
+            );
+        }
+
+        try {
+            return encryptBytes(dekBytes);
+        } finally {
+            Arrays.fill(dekBytes, (byte) 0);
+        }
+    }
+
+    @Override
+    public SecretKey decrypt(String wrappedDek) {
+        byte[] dekBytes = decryptBytes(wrappedDek);
+
+        try {
+            if (dekBytes.length != 32) {
+                throw new DecryptionFailureException(
+                        "Decrypted DEK is not 256 bits."
+                );
+            }
+
+            return new SecretKeySpec(dekBytes, "AES");
+        } finally {
+            Arrays.fill(dekBytes, (byte) 0);
+        }
+    }
+    public static final class EncryptionFailureException
+            extends RuntimeException {
+
+        public EncryptionFailureException(
+                String message,
+                Throwable cause) {
+            super(message, cause);
+        }
+    }
+
+    public static final class DecryptionFailureException
+            extends RuntimeException {
+
+        public DecryptionFailureException(String message) {
+            super(message);
+        }
+
+        public DecryptionFailureException(
+                String message,
+                Throwable cause) {
+            super(message, cause);
+        }
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Keys\adapters\out\EncryptionKeyAdapters\GenerateKeyPair\GetAesKey.java
+==================================================
+package com.example.IAM_SERVER.Keys.adapters.out.EncryptionKeyAdapters.GenerateKeyPair;
+
+
+
+import javax.crypto.SecretKey;
+import java.security.KeyStore;
+import java.security.KeyStoreException;
+import java.security.NoSuchAlgorithmException;
+import java.security.UnrecoverableEntryException;
+import java.util.Arrays;
+
+public final class GetAesKey implements com.example.IAM_SERVER.Keys.domain.ports.out.GetMasterEncryptionKey<SecretKey> {
+
+    @Override
+    public SecretKey getkey(
+            KeyStore keyStore,
+            String alias,
+            char[] password) {
+
+        if (keyStore == null || alias == null || alias.isBlank()
+                || password == null || password.length == 0) {
+            throw new IllegalArgumentException(
+                    "Keystore, alias, and password must be valid."
+            );
+        }
+
+        try {
+            KeyStore.Entry entry = keyStore.getEntry(
+                    alias,
+                    new KeyStore.PasswordProtection(password)
+            );
+
+            if (!(entry instanceof KeyStore.SecretKeyEntry secretEntry)) {
+                throw new AesKeyLoadingException(
+                        "The alias does not contain a secret-key entry."
+                );
+            }
+
+            SecretKey secretKey = secretEntry.getSecretKey();
+
+            if (secretKey == null
+                    || !"AES".equalsIgnoreCase(secretKey.getAlgorithm())) {
+                throw new AesKeyLoadingException(
+                        "The stored key is not an AES key."
+                );
+            }
+
+            byte[] encoded = secretKey.getEncoded();
+
+            if (encoded == null) {
+                throw new AesKeyLoadingException(
+                        "The AES key encoding is unavailable for validation."
+                );
+            }
+
+            try {
+                if (encoded.length != 32) {
+                    throw new AesKeyLoadingException(
+                            "The AES key must be 256 bits."
+                    );
+                }
+            } finally {
+                Arrays.fill(encoded, (byte) 0);
+            }
+
+            // Return the actual SecretKey.
+            return secretKey;
+
+        } catch (KeyStoreException
+                 | NoSuchAlgorithmException
+                 | UnrecoverableEntryException exception) {
+
+            throw new AesKeyLoadingException(
+                    "Failed to retrieve the AES key.", exception
+            );
+        }
+    }
+
+    public static final class AesKeyLoadingException
+            extends RuntimeException {
+
+        public AesKeyLoadingException(String message) {
+            super(message);
+        }
+
+        public AesKeyLoadingException(
+                String message, Throwable cause) {
+            super(message, cause);
+        }
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Keys\adapters\out\GenerateKeyStore\PKCS12Keystore.java
+==================================================
+package com.example.IAM_SERVER.Keys.adapters.out.GenerateKeyStore;
+
+
+import com.example.IAM_SERVER.Keys.Config.EnnConfigClasses.KeyStoreEnvProperties;
+
+import com.example.IAM_SERVER.Keys.adapters.out.GeneratePassword;
+import com.example.IAM_SERVER.Keys.domain.ports.out.Keystorerecord;
+import com.example.IAM_SERVER.Keys.domain.ports.out.concretInterfaces.GenerateKeyStore;
+
+import java.io.IOException;
+import java.security.GeneralSecurityException;
+import java.security.KeyStore;
+import java.util.Arrays;
+import java.util.Base64;
+
+public class PKCS12Keystore implements GenerateKeyStore {
+
+    private final KeyStoreEnvProperties env;
+
+    public  PKCS12Keystore(KeyStoreEnvProperties env){
+        this.env = env;
+    }
+
+
+
+    @Override
+    public Keystorerecord generate(Void unused) {
+        byte[] passwordbytes  = GeneratePassword.generate();
+        String password = Base64.getEncoder().encodeToString(passwordbytes);
+        char [] passwordarray  = password.toCharArray();
+try{
+        KeyStore store = KeyStore.getInstance(env.type());
+        store.load(null  , passwordarray);
+        return new Keystorerecord(store , password );
+}
+catch (GeneralSecurityException e) {
+    throw new IllegalStateException(
+            "Failed to generate and initialize the keystore", e
+    );
+} catch (IOException e) {
+    throw new RuntimeException(e);
+} finally {
+    Arrays.fill(passwordbytes , (byte)0);
+    Arrays.fill(passwordarray, (char)0);
+
+
+
+    }
+    }
+}
+
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Keys\adapters\out\Jpa\adapter\JpaPlatformAdminRefreshTokenRepository.java
+==================================================
+
+package com.example.IAM_SERVER.Keys.adapters.out.Jpa.adapter;
+
+import com.example.IAM_SERVER.Keys.adapters.out.Jpa.Entity.PlatformAdminRefreshTokenEntity;
+import com.example.IAM_SERVER.Keys.adapters.out.Jpa.JpaRepository.PlatformAdminRefreshTokenJpaRepository;
+import com.example.IAM_SERVER.Keys.adapters.out.Jpa.mapper.PlatformAdminRefreshTokenMapper;
+
+import com.example.IAM_SERVER.Keys.domain.model.RefreshToken;
+import com.example.IAM_SERVER.Keys.domain.model.TokenHash;
+import com.example.IAM_SERVER.Keys.domain.ports.out.database.RefreshTokenRepositoryPort;
+
+import lombok.RequiredArgsConstructor;
+
+import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+
+@Repository
+@RequiredArgsConstructor
+@Transactional(readOnly = true)
+public class JpaPlatformAdminRefreshTokenRepository
+        implements RefreshTokenRepositoryPort {
+
+    private final PlatformAdminRefreshTokenJpaRepository jpaRepository;
+
+
+    /*
+     * SAVE
+     *
+     * Domain Aggregate -> JPA Entity -> PostgreSQL
+     */
+    @Override
+    @Transactional
+    public RefreshToken save(RefreshToken refreshToken) {
+
+        PlatformAdminRefreshTokenEntity entity =
+                PlatformAdminRefreshTokenMapper.toEntity(refreshToken);
+
+        int affectedRows = jpaRepository.insert(
+                entity.getRefreshTokenId(),
+                entity.getPlatformAdminId(),
+                entity.getTokenHash(),
+                entity.getFamilyId(),
+                entity.getCreatedAt(),
+                entity.getExpiresAt(),
+                entity.isRevoked(),
+                entity.getReplacedBy()
+        );
+
+        if (affectedRows != 1) {
+            throw new IllegalStateException(
+                    "Failed to save platform admin refresh token"
+            );
+        }
+
+        return refreshToken;
+    }
+
+
+    /*
+     * FIND BY TOKEN HASH
+     *
+     * PostgreSQL -> JPA Entity -> Domain Aggregate
+     */
+    @Override
+    public Optional<RefreshToken> findByTokenHash(TokenHash tokenHash) {
+
+        return jpaRepository.findByTokenHash(tokenHash.value())
+                .map(PlatformAdminRefreshTokenMapper::toDomain);
+    }
+
+
+    /*
+     * FIND ALL BY FAMILY ID
+     */
+    @Override
+    public List<RefreshToken> findAllByFamilyId(UUID familyId) {
+
+        return jpaRepository.findAllByFamilyId(familyId)
+                .stream()
+                .map(PlatformAdminRefreshTokenMapper::toDomain)
+                .toList();
+    }
+
+
+    /*
+     * REVOKE ALL BY PLATFORM ADMIN ID
+     */
+    @Override
+    @Transactional
+    public void revokeAllByPlatformAdminId(UUID platformAdminId) {
+
+        jpaRepository.revokeAllByPlatformAdminId(platformAdminId);
+    }
+
+
+    /*
+     * REVOKE ALL BY FAMILY ID
+     */
+    @Override
+    @Transactional
+    public void revokeAllByFamilyId(UUID familyId) {
+
+        jpaRepository.revokeAllByFamilyId(familyId);
+    }
+    @Override
+    @Transactional(readOnly = false)
+    public Optional<RefreshToken> findUsableByTokenHashForUpdate(
+            TokenHash tokenHash
+    ) {
+
+        return jpaRepository
+                .findUsableByTokenHashForUpdate(tokenHash.value())
+                .map(PlatformAdminRefreshTokenMapper::toDomain);
+    }
+
+
+    /*
+     * MARK EXISTING TOKEN AS REPLACED
+     *
+     * Sets:
+     * is_revoked = TRUE
+     * replaced_by = replacementTokenId
+     */
+    @Override
+    @Transactional
+    public int markAsReplaced(
+            UUID refreshTokenId,
+            UUID replacementTokenId,
+            UUID platformAdminId,
+            UUID familyId
+    ) {
+
+        return jpaRepository.markAsReplaced(
+                refreshTokenId,
+                replacementTokenId,
+                platformAdminId,
+                familyId
+        );
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Keys\adapters\out\Jpa\adapter\SaveJwtKeyAdapter.java
+==================================================
+package com.example.IAM_SERVER.Keys.adapters.out.Jpa.adapter;
+
+import com.example.IAM_SERVER.Keys.adapters.out.Jpa.Entity.SigningkeyEntity;
+import com.example.IAM_SERVER.Keys.adapters.out.Jpa.JpaRepository.KeyjpaRepository;
+import com.example.IAM_SERVER.Keys.adapters.out.Jpa.mapper.Signingkeysmapper;
+import com.example.IAM_SERVER.Keys.domain.model.SigningKeys;
+import com.example.IAM_SERVER.Keys.domain.ports.out.database.KeyRepository;
+
+import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.Instant;
+import java.util.Optional;
+
+@Component
+public class SaveJwtKeyAdapter implements KeyRepository {
+
+    private final KeyjpaRepository repository;
+
+    public SaveJwtKeyAdapter(KeyjpaRepository repository) {
+        this.repository = repository;
+    }
+
+    @Override
+    @Transactional
+    public void save(SigningKeys signingKeyObject) {
+
+        SigningkeyEntity entity =
+                Signingkeysmapper.getkeyentity(signingKeyObject);
+        repository.insertSigningKey(
+                entity.getKid(),
+                entity.getAlgorithm(),
+                entity.getPublicKey(),
+                entity.getEncryptedPrivateKey(),
+                entity.getWrappedDek(),
+                entity.getStatus().name(),
+                entity.getCreatedAt(),
+                entity.getUpdatedAt(),
+                entity.getActivatedAt(),
+                entity.getRetiredAt(),
+                entity.getExpiredAt()
+        );
+    }
+
+    @Override
+    public boolean existsAnyKey() {
+        return repository.existsAnyKey();
+    }
+
+    @Override
+    public Optional<SigningKeys> findActiveSigningKey() {
+        return repository.findActiveSigningKey()
+                .map(Signingkeysmapper::todomain);
+    }
+    @Override
+    public Optional<String> findPublicKeyByKid(String kid) {
+        return repository.findPublicKeyByKid(kid);
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Keys\adapters\out\Jpa\Entity\PlatformAdminRefreshTokenEntity.java
+==================================================
+
+package com.example.IAM_SERVER.Keys.adapters.out.Jpa.Entity;
+
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.Id;
+import jakarta.persistence.Index;
+import jakarta.persistence.Table;
+import jakarta.persistence.UniqueConstraint;
+
+import lombok.AccessLevel;
+import lombok.Builder;
+import lombok.Getter;
+import lombok.NoArgsConstructor;
+
+import java.time.Instant;
+import java.util.UUID;
+
+@Entity
+@Table(
+        name = "platform_admin_refresh_token",
+        uniqueConstraints = {
+                @UniqueConstraint(
+                        name = "uk_platform_admin_refresh_token_hash",
+                        columnNames = {"token_hash"}
+                )
+        },
+        indexes = {
+                @Index(
+                        name = "idx_refresh_token_platform_admin",
+                        columnList = "platform_admin_id"
+                ),
+                @Index(
+                        name = "idx_refresh_token_family",
+                        columnList = "family_id"
+                )
+        }
+)
+@Getter
+@NoArgsConstructor(access = AccessLevel.PROTECTED)
+public class PlatformAdminRefreshTokenEntity {
+
+    @Id
+    @Column(
+            name = "refresh_token_id",
+            nullable = false,
+            updatable = false
+    )
+    private UUID refreshTokenId;
+
+    @Column(
+            name = "platform_admin_id",
+            nullable = false,
+            updatable = false
+    )
+    private UUID platformAdminId;
+
+    @Column(
+            name = "token_hash",
+            nullable = false,
+            length = 64,
+            updatable = false
+    )
+    private String tokenHash;
+
+    @Column(
+            name = "family_id",
+            nullable = false,
+            updatable = false
+    )
+    private UUID familyId;
+
+    @Column(
+            name = "created_at",
+            nullable = false,
+            updatable = false
+    )
+    private Instant createdAt;
+
+    @Column(
+            name = "expires_at",
+            nullable = false
+    )
+    private Instant expiresAt;
+
+    @Column(
+            name = "is_revoked",
+            nullable = false
+    )
+    private boolean revoked;
+
+    @Column(
+            name = "replaced_by"
+    )
+    private UUID replacedBy;
+
+
+    @Builder
+    public PlatformAdminRefreshTokenEntity(
+            UUID refreshTokenId,
+            UUID platformAdminId,
+            String tokenHash,
+            UUID familyId,
+            Instant createdAt,
+            Instant expiresAt,
+            boolean revoked,
+            UUID replacedBy
+    ) {
+        this.refreshTokenId = refreshTokenId;
+        this.platformAdminId = platformAdminId;
+        this.tokenHash = tokenHash;
+        this.familyId = familyId;
+        this.createdAt = createdAt;
+        this.expiresAt = expiresAt;
+        this.revoked = revoked;
+        this.replacedBy = replacedBy;
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Keys\adapters\out\Jpa\Entity\SigningkeyEntity.java
+==================================================
+package com.example.IAM_SERVER.Keys.adapters.out.Jpa.Entity;
+
+import java.time.Instant;
+
+import com.example.IAM_SERVER.Keys.domain.model.Keystatus;
+
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
+import jakarta.persistence.GeneratedValue;
+import jakarta.persistence.GenerationType;
+import jakarta.persistence.Id;
+import jakarta.persistence.Table;
+
+@Entity
+@Table(name = "signing_key")
+public class SigningkeyEntity {
+
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    @Column(name = "id")
+    private Long id;
+
+    @Column(name = "kid", nullable = false, unique = true, length = 255)
+    private String kid;
+
+    @Column(name = "algorithm", nullable = false, length = 50)
+    private String algorithm;
+
+    @Column(name = "public_key", nullable = false, columnDefinition = "TEXT")
+    private String publicKey;
+
+    @Column(name = "encrypted_private_key", nullable = false, columnDefinition = "TEXT")
+    private String encryptedPrivateKey;
+
+    @Column(name = "wrapped_dek", nullable = false, columnDefinition = "TEXT")
+    private String wrappedDek;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "status", nullable = false, length = 20)
+    private Keystatus status;
+
+    @Column(name = "created_at", nullable = false)
+    private Instant createdAt;
+
+    @Column(name = "updated_at", nullable = false)
+    private Instant updatedAt;
+
+    @Column(name = "activated_at")
+    private Instant activatedAt;
+
+    @Column(name = "retired_at")
+    private Instant retiredAt;
+
+    @Column(name = "expired_at")
+    private Instant expiredAt;
+
+    // Required by JPA
+    protected SigningkeyEntity() {
+    }
+
+    public SigningkeyEntity(
+            String kid,
+            String algorithm,
+            String publicKey,
+            String encryptedPrivateKey,
+            String wrappedDek,
+            Keystatus status,
+            Instant createdAt,
+            Instant updatedAt,
+            Instant activatedAt,
+            Instant retiredAt,
+            Instant expiredAt
+    ) {
+        this.kid = kid;
+        this.algorithm = algorithm;
+        this.publicKey = publicKey;
+        this.encryptedPrivateKey = encryptedPrivateKey;
+        this.wrappedDek = wrappedDek;
+        this.status = status;
+        this.createdAt = createdAt;
+        this.updatedAt = updatedAt;
+        this.activatedAt = activatedAt;
+        this.retiredAt = retiredAt;
+        this.expiredAt = expiredAt;
+    }
+
+    public Long getId() {
+        return id;
+    }
+
+    public String getKid() {
+        return kid;
+    }
+
+    public String getAlgorithm() {
+        return algorithm;
+    }
+
+    public String getPublicKey() {
+        return publicKey;
+    }
+
+    public String getEncryptedPrivateKey() {
+        return encryptedPrivateKey;
+    }
+
+    public String getWrappedDek() {
+        return wrappedDek;
+    }
+
+    public Keystatus getStatus() {
+        return status;
+    }
+
+    public Instant getCreatedAt() {
+        return createdAt;
+    }
+
+    public Instant getUpdatedAt() {
+        return updatedAt;
+    }
+
+    public Instant getActivatedAt() {
+        return activatedAt;
+    }
+
+    public Instant getRetiredAt() {
+        return retiredAt;
+    }
+
+    public Instant getExpiredAt() {
+        return expiredAt;
+    }
+
+    public void setKid(String kid) {
+        this.kid = kid;
+    }
+
+    public void setAlgorithm(String algorithm) {
+        this.algorithm = algorithm;
+    }
+
+    public void setPublicKey(String publicKey) {
+        this.publicKey = publicKey;
+    }
+
+    public void setEncryptedPrivateKey(String encryptedPrivateKey) {
+        this.encryptedPrivateKey = encryptedPrivateKey;
+    }
+
+    public void setWrappedDek(String wrappedDek) {
+        this.wrappedDek = wrappedDek;
+    }
+
+    public void setStatus(Keystatus status) {
+        this.status = status;
+    }
+
+    public void setCreatedAt(Instant createdAt) {
+        this.createdAt = createdAt;
+    }
+
+    public void setUpdatedAt(Instant updatedAt) {
+        this.updatedAt = updatedAt;
+    }
+
+    public void setActivatedAt(Instant activatedAt) {
+        this.activatedAt = activatedAt;
+    }
+
+    public void setRetiredAt(Instant retiredAt) {
+        this.retiredAt = retiredAt;
+    }
+
+    public void setExpiredAt(Instant expiredAt) {
+        this.expiredAt = expiredAt;
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Keys\adapters\out\Jpa\JpaRepository\KeyjpaRepository.java
+==================================================
+package com.example.IAM_SERVER.Keys.adapters.out.Jpa.JpaRepository;
+
+import com.example.IAM_SERVER.Keys.adapters.out.Jpa.Entity.SigningkeyEntity;
+
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+import org.springframework.stereotype.Repository;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.Instant;
+import java.util.Optional;
+
+@Repository
+public interface KeyjpaRepository
+        extends JpaRepository<SigningkeyEntity, Long> {
+
+    @Modifying
+    @Transactional
+    @Query(value = """
+        INSERT INTO signing_key (
+            kid,
+            algorithm,
+            public_key,
+            encrypted_private_key,
+            wrapped_dek,
+            status,
+            created_at,
+            updated_at,
+            activated_at,
+            retired_at,
+            expired_at
+        )
+        VALUES (
+            :kid,
+            :algorithm,
+            :publicKey,
+            :encryptedPrivateKey,
+            :wrappedDek,
+            :status,
+            :createdAt,
+            :updatedAt,
+            :activatedAt,
+            :retiredAt,
+            :expiredAt
+        )
+        """, nativeQuery = true)
+    void insertSigningKey(
+            @Param("kid") String kid,
+            @Param("algorithm") String algorithm,
+            @Param("publicKey") String publicKey,
+            @Param("encryptedPrivateKey") String encryptedPrivateKey,
+            @Param("wrappedDek") String wrappedDek,
+            @Param("status") String status,
+            @Param("createdAt") Instant createdAt,
+            @Param("updatedAt") Instant updatedAt,
+            @Param("activatedAt") Instant activatedAt,
+            @Param("retiredAt") Instant retiredAt,
+            @Param("expiredAt") Instant expiredAt
+    );
+    @Query(value = """
+        SELECT public_key
+        FROM signing_key
+        WHERE kid = :kid
+        LIMIT 1
+        """, nativeQuery = true)
+    Optional<String> findPublicKeyByKid(
+            @Param("kid") String kid
+    );
+
+    @Query(value = """
+        SELECT *
+        FROM signing_key
+        WHERE status = 'ACTIVE'
+        """, nativeQuery = true)
+    Optional<SigningkeyEntity> findActiveSigningKey();
+
+    @Query(value = """
+        SELECT EXISTS (
+            SELECT 1
+            FROM signing_key
+        )
+        """, nativeQuery = true)
+    boolean existsAnyKey();
+}
+
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Keys\adapters\out\Jpa\JpaRepository\PlatformAdminRefreshTokenJpaRepository.java
+==================================================
+
+package com.example.IAM_SERVER.Keys.adapters.out.Jpa.JpaRepository;
+
+import com.example.IAM_SERVER.Keys.adapters.out.Jpa.Entity.PlatformAdminRefreshTokenEntity;
+
+import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
+import org.springframework.stereotype.Repository;
+
+import java.time.Instant;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+
+@Repository
+public interface PlatformAdminRefreshTokenJpaRepository
+        extends JpaRepository<PlatformAdminRefreshTokenEntity, UUID> {
+
+    /*
+     * INSERT a new refresh-token record.
+     */
+    @Modifying
+    @Query(
+            value = """
+                    INSERT INTO platform_admin_refresh_token (
+                        refresh_token_id,
+                        platform_admin_id,
+                        token_hash,
+                        family_id,
+                        created_at,
+                        expires_at,
+                        is_revoked,
+                        replaced_by
+                    )
+                    VALUES (
+                        :refreshTokenId,
+                        :platformAdminId,
+                        :tokenHash,
+                        :familyId,
+                        :createdAt,
+                        :expiresAt,
+                        :revoked,
+                        :replacedBy
+                    )
+                    """,
+            nativeQuery = true
+    )
+    int insert(
+            @Param("refreshTokenId") UUID refreshTokenId,
+            @Param("platformAdminId") UUID platformAdminId,
+            @Param("tokenHash") String tokenHash,
+            @Param("familyId") UUID familyId,
+            @Param("createdAt") Instant createdAt,
+            @Param("expiresAt") Instant expiresAt,
+            @Param("revoked") boolean revoked,
+            @Param("replacedBy") UUID replacedBy
+    );
+
+
+    /*
+     * FIND a refresh token using its token hash.
+     */
+    @Query(
+            value = """
+                    SELECT *
+                    FROM platform_admin_refresh_token
+                    WHERE token_hash = :tokenHash
+                    """,
+            nativeQuery = true
+    )
+    Optional<PlatformAdminRefreshTokenEntity> findByTokenHash(
+            @Param("tokenHash") String tokenHash
+    );
+
+
+    /*
+     * FIND all refresh tokens belonging to a session family.
+     */
+    @Query(
+            value = """
+                    SELECT *
+                    FROM platform_admin_refresh_token
+                    WHERE family_id = :familyId
+                    ORDER BY created_at ASC
+                    """,
+            nativeQuery = true
+    )
+    List<PlatformAdminRefreshTokenEntity> findAllByFamilyId(
+            @Param("familyId") UUID familyId
+    );
+
+
+    /*
+     * REVOKE all refresh tokens belonging to a platform administrator.
+     */
+    @Modifying
+    @Query(
+            value = """
+                    UPDATE platform_admin_refresh_token
+                    SET is_revoked = TRUE
+                    WHERE platform_admin_id = :platformAdminId
+                      AND is_revoked = FALSE
+                    """,
+            nativeQuery = true
+    )
+    int revokeAllByPlatformAdminId(
+            @Param("platformAdminId") UUID platformAdminId
+    );
+
+
+    /*
+     * REVOKE all refresh tokens belonging to a session family.
+     */
+    @Modifying
+    @Query(
+            value = """
+                    UPDATE platform_admin_refresh_token
+                    SET is_revoked = TRUE
+                    WHERE family_id = :familyId
+                      AND is_revoked = FALSE
+                    """,
+            nativeQuery = true
+    )
+    int revokeAllByFamilyId(
+            @Param("familyId") UUID familyId
+    );
+
+
+    /*
+     * FIND and LOCK a valid refresh-token row for rotation.
+     */
+    @Query(
+            value = """
+                    SELECT *
+                    FROM platform_admin_refresh_token
+                    WHERE token_hash = :tokenHash
+                      AND is_revoked = FALSE
+                      AND expires_at > CURRENT_TIMESTAMP
+                    FOR UPDATE
+                    """,
+            nativeQuery = true
+    )
+    Optional<PlatformAdminRefreshTokenEntity> findUsableByTokenHashForUpdate(
+            @Param("tokenHash") String tokenHash
+    );
+
+
+    /*
+     * MARK the existing refresh token as replaced.
+     */
+    @Modifying
+    @Query(
+            value = """
+                    UPDATE platform_admin_refresh_token
+                    SET is_revoked = TRUE,
+                        replaced_by = :replacementTokenId
+                    WHERE refresh_token_id = :refreshTokenId
+                      AND platform_admin_id = :platformAdminId
+                      AND family_id = :familyId
+                      AND is_revoked = FALSE
+                      AND replaced_by IS NULL
+                    """,
+            nativeQuery = true
+    )
+    int markAsReplaced(
+            @Param("refreshTokenId") UUID refreshTokenId,
+            @Param("replacementTokenId") UUID replacementTokenId,
+            @Param("platformAdminId") UUID platformAdminId,
+            @Param("familyId") UUID familyId
+    );
+
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Keys\adapters\out\Jpa\mapper\PlatformAdminRefreshTokenMapper.java
+==================================================
+package com.example.IAM_SERVER.Keys.adapters.out.Jpa.mapper;
+
+
+import com.example.IAM_SERVER.Keys.adapters.out.Jpa.Entity.PlatformAdminRefreshTokenEntity;
+
+import com.example.IAM_SERVER.Keys.domain.model.RefreshToken;
+import com.example.IAM_SERVER.Keys.domain.model.TokenHash;
+
+import java.util.Objects;
+
+public final class PlatformAdminRefreshTokenMapper {
+
+    private PlatformAdminRefreshTokenMapper() {
+        // Prevent instantiation.
+    }
+
+    /*
+     * DOMAIN -> ENTITY
+     */
+    public static PlatformAdminRefreshTokenEntity toEntity(
+            RefreshToken domain
+    ) {
+
+        Objects.requireNonNull(
+                domain,
+                "Platform admin refresh token domain cannot be null"
+        );
+
+        return PlatformAdminRefreshTokenEntity.builder()
+                .refreshTokenId(domain.getRefreshTokenId())
+                .platformAdminId(domain.getPlatformAdminId())
+                .tokenHash(domain.getTokenHash().value())
+                .familyId(domain.getFamilyId())
+                .createdAt(domain.getCreatedAt())
+                .expiresAt(domain.getExpiresAt())
+                .revoked(domain.isRevoked())
+                .replacedBy(domain.getReplacedBy())
+                .build();
+    }
+
+
+    /*
+     * ENTITY -> DOMAIN
+     */
+    public static RefreshToken toDomain(
+            PlatformAdminRefreshTokenEntity entity
+    ) {
+
+        Objects.requireNonNull(
+                entity,
+                "Platform admin refresh token entity cannot be null"
+        );
+
+        return new RefreshToken(
+                entity.getRefreshTokenId(),
+                entity.getPlatformAdminId(),
+                new TokenHash(entity.getTokenHash()),
+                entity.getFamilyId(),
+                entity.getCreatedAt(),
+                entity.getExpiresAt(),
+                entity.isRevoked(),
+                entity.getReplacedBy()
+        );
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Keys\adapters\out\Jpa\mapper\Signingkeysmapper.java
+==================================================
+package com.example.IAM_SERVER.Keys.adapters.out.Jpa.mapper;
+
+import com.example.IAM_SERVER.Keys.adapters.out.Jpa.Entity.SigningkeyEntity;
+import com.example.IAM_SERVER.Keys.domain.model.Algoritham;
+import com.example.IAM_SERVER.Keys.domain.model.Kid;
+import com.example.IAM_SERVER.Keys.domain.model.SigningKeys;
+import com.example.IAM_SERVER.Keys.domain.model.publickey;
+
+public class Signingkeysmapper {
+
+    public static SigningkeyEntity getkeyentity(SigningKeys object) {
+
+        return new SigningkeyEntity(
+                object.getKid(),
+                object.getalgoritham().name(),
+                object.getPublickey(),
+                object.getEncrypted_private_key(),
+                object.getWrapped_dek(),
+                object.getstatus(),
+                object.getCreated_at(),
+                object.getUpdated_at(),
+                object.getActivated_at(),
+                object.getRetire_at(),
+                object.getExpired_at()
+        );
+    }
+    public static SigningKeys todomain(SigningkeyEntity entity) {
+
+        return new SigningKeys(
+                new Kid(entity.getKid()),
+                new publickey(entity.getPublicKey()),
+                entity.getEncryptedPrivateKey(),
+                entity.getWrappedDek(),
+                Algoritham.valueOf(entity.getAlgorithm()),
+                entity.getStatus(),
+                entity.getCreatedAt(),
+                entity.getUpdatedAt(),
+                entity.getActivatedAt(),
+                entity.getExpiredAt(),
+                entity.getRetiredAt()
+        );
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Keys\adapters\out\JwtAccessTokenAdapters\NimbusJwtSigner.java
+==================================================
+package com.example.IAM_SERVER.Keys.adapters.out.JwtAccessTokenAdapters;
+import com.example.IAM_SERVER.Keys.domain.ports.out.JwtSigner;
+import com.nimbusds.jose.JOSEException;
+import com.nimbusds.jose.crypto.RSASSASigner;
+import com.nimbusds.jwt.SignedJWT;
+import com.example.IAM_SERVER.Keys.domain.model.ActiveKey;
+import org.springframework.stereotype.Component;
+
+@Component
+public class NimbusJwtSigner implements JwtSigner<SignedJWT> {
+
+    private final ActiveKey activeKey;
+
+    public NimbusJwtSigner(ActiveKey activeKey) {
+        this.activeKey = activeKey;
+    }
+
+    @Override
+    public String sign(SignedJWT token) {
+
+        if (activeKey == null) {
+            throw new IllegalStateException(
+                    "Active JWT key is not available"
+            );
+        }
+
+        if (activeKey.privatekey() == null) {
+            throw new IllegalStateException(
+                    "Active JWT private key is not available"
+            );
+        }
+
+        if (token == null) {
+            throw new IllegalArgumentException(
+                    "JWT token cannot be null"
+            );
+        }
+
+        try {
+
+            RSASSASigner signer =
+                    new RSASSASigner(activeKey.privatekey());
+
+            token.sign(signer);
+
+            return token.serialize();
+
+        } catch (JOSEException exception) {
+
+            throw new IllegalStateException(
+                    "Failed to sign JWT using the active RSA private key",
+                    exception
+            );
+        }
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Keys\adapters\out\JwtAccessTokenAdapters\PlatformAdminJwtServiceImpl.java
+==================================================
+
+package com.example.IAM_SERVER.Keys.adapters.out.JwtAccessTokenAdapters;
+
+import com.example.IAM_SERVER.Keys.Dtos.AccessTokenResultDto;
+import com.example.IAM_SERVER.Keys.domain.exceptions.InvalidJwtTokenException;
+import com.example.IAM_SERVER.Keys.domain.model.ActiveKey;
+import com.example.IAM_SERVER.Keys.domain.model.AdminJwtHeader;
+
+import com.example.IAM_SERVER.Keys.domain.model.JwtClaims;
+import com.example.IAM_SERVER.Keys.domain.ports.out.JwtSigner;
+import com.example.IAM_SERVER.Keys.domain.ports.out.PlatformAdminJwtService;
+import com.example.IAM_SERVER.platformAdmin.Dtos.PlatformAdminData;
+import com.example.IAM_SERVER.platformAdmin.domain.port.out.Repository;
+import com.nimbusds.jose.JOSEObjectType;
+import com.nimbusds.jose.JWSAlgorithm;
+import com.nimbusds.jose.JWSHeader;
+import com.nimbusds.jwt.JWTClaimsSet;
+import com.nimbusds.jwt.SignedJWT;
+import org.springframework.stereotype.Service;
+
+import java.text.ParseException;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
+import java.util.Date;
+import java.util.UUID;
+
+@Service
+public class PlatformAdminJwtServiceImpl
+        implements PlatformAdminJwtService {
+
+    private final JwtSigner<SignedJWT> jwtSigner;
+    private final ActiveKey activeKey;
+    private final Rs256JwtVerifier verifier;
+    private final Repository adminrepository;
+
+    public PlatformAdminJwtServiceImpl(
+            JwtSigner<SignedJWT> jwtSigner,
+            ActiveKey activeKey,
+            Rs256JwtVerifier verifier,
+            Repository adminrepository
+    ) {
+        this.jwtSigner = jwtSigner;
+        this.activeKey = activeKey;
+        this.verifier = verifier;
+        this.adminrepository = adminrepository;
+    }
+
+    @Override
+    public AccessTokenResultDto generateToken(UUID subjectId) {
+
+        // 1. Create JWT header
+        AdminJwtHeader AdminJwtheader = new AdminJwtHeader(
+                "RS256",
+                activeKey.key(),
+                "JWT"
+        );
+
+        // 2. Create standard JWT claims
+        Instant now = Instant.now().truncatedTo(ChronoUnit.SECONDS);
+        Instant expiresAt = now.plusSeconds(900);
+
+        JwtClaims claims = new JwtClaims(
+                "iam-server",
+                subjectId.toString(),
+                "iam-platform",
+                now,
+                expiresAt,
+                null,
+                UUID.randomUUID().toString()
+        );
+
+        // 3. Convert application header to Nimbus header
+        JWSHeader nimbusHeader = new JWSHeader.Builder(
+                JWSAlgorithm.parse(AdminJwtheader.algorithm())
+        )
+                .keyID(AdminJwtheader.keyId())
+                .type(new JOSEObjectType(AdminJwtheader.type()))
+                .build();
+
+        // 4. Construct Nimbus claims
+        JWTClaimsSet.Builder claimsBuilder =
+                new JWTClaimsSet.Builder()
+                        .issuer(claims.issuer())
+                        .subject(claims.subject())
+                        .audience(claims.audience())
+                        .issueTime(Date.from(claims.issuedAt()))
+                        .expirationTime(Date.from(claims.expirationTime()))
+                        .jwtID(claims.jwtId());
+
+        // 5. Create SignedJWT
+        SignedJWT signedJWT = new SignedJWT(
+                nimbusHeader,
+                claimsBuilder.build()
+        );
+
+        // 6. Delegate signing
+        String signedToken = jwtSigner.sign(signedJWT);
+
+        return new AccessTokenResultDto(
+                signedToken,
+                expiresAt
+        );
+    }
+
+    @Override
+    public PlatformAdminData validateToken(String token) {
+
+        // 1. Verify the cryptographic signature first.
+        // This must throw an exception if verification fails.
+        verifier.verify(token);
+
+        try {
+
+            // 2. Parse the JWT after signature verification.
+            SignedJWT signedJWT = SignedJWT.parse(token);
+
+            // 3. Validate the signing algorithm.
+            if (!JWSAlgorithm.RS256.equals(
+                    signedJWT.getHeader().getAlgorithm())) {
+
+                throw new InvalidJwtTokenException(
+                        "Invalid JWT algorithm"
+                );
+            }
+
+            // 4. Validate the token type.
+            if (!JOSEObjectType.JWT.equals(
+                    signedJWT.getHeader().getType())) {
+
+                throw new InvalidJwtTokenException(
+                        "Invalid JWT type"
+                );
+            }
+
+            // 5. Extract claims.
+            JWTClaimsSet claims = signedJWT.getJWTClaimsSet();
+
+            Instant now = Instant.now();
+
+            // 6. Validate issuer.
+            if (!"iam-server".equals(claims.getIssuer())) {
+
+                throw new InvalidJwtTokenException(
+                        "Invalid token issuer"
+                );
+            }
+
+            // 7. Validate audience.
+            if (claims.getAudience() == null ||
+                    !claims.getAudience().contains("iam-platform")) {
+
+                throw new InvalidJwtTokenException(
+                        "Invalid token audience"
+                );
+            }
+
+            // 8. Validate issued-at.
+            Date issuedAt = claims.getIssueTime();
+
+            if (issuedAt == null ||
+                    issuedAt.toInstant().isAfter(now.plusSeconds(60))) {
+
+                throw new InvalidJwtTokenException(
+                        "Invalid token issued-at time"
+                );
+            }
+
+            Instant issuedAtInstant = issuedAt.toInstant();
+
+            // 9. Validate expiration.
+            Date expiration = claims.getExpirationTime();
+
+            if (expiration == null ||
+                    !now.isBefore(expiration.toInstant())) {
+
+                throw new InvalidJwtTokenException(
+                        "Token expired"
+                );
+            }
+
+            Instant expirationInstant = expiration.toInstant();
+
+            // 10. Validate token lifetime.
+            if (!expirationInstant.isAfter(issuedAtInstant)) {
+
+                throw new InvalidJwtTokenException(
+                        "Invalid token lifetime"
+                );
+            }
+
+            if (expirationInstant.isAfter(
+                    issuedAtInstant.plusSeconds(900))) {
+
+                throw new InvalidJwtTokenException(
+                        "Token lifetime exceeded"
+                );
+            }
+
+            // 11. Validate JWT ID.
+            String jwtId = claims.getJWTID();
+
+            if (jwtId == null || jwtId.isBlank()) {
+
+                throw new InvalidJwtTokenException(
+                        "Missing JWT ID"
+                );
+            }
+
+            // 12. Validate subject.
+            String subject = claims.getSubject();
+
+            if (subject == null || subject.isBlank()) {
+
+                throw new InvalidJwtTokenException(
+                        "Missing token subject"
+                );
+            }
+
+            UUID subjectId;
+
+            try {
+                subjectId = UUID.fromString(subject);
+
+            } catch (IllegalArgumentException exception) {
+
+                throw new InvalidJwtTokenException(
+                        "Invalid token subject"
+                );
+            }
+
+            // 13. Retrieve the platform admin.
+            return adminrepository.findPlatformAdminById(subjectId)
+                    .orElseThrow(() ->
+                            new InvalidJwtTokenException(
+                                    "Platform admin not found"
+                            )
+                    );
+
+        } catch (ParseException exception) {
+
+            throw new InvalidJwtTokenException(
+                    "Unable to parse JWT"
+            );
+        }
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Keys\adapters\out\JwtAccessTokenAdapters\Rs256JwtVerifier.java
+==================================================
+package com.example.IAM_SERVER.Keys.adapters.out.JwtAccessTokenAdapters;
+
+
+import com.example.IAM_SERVER.Keys.Utility.RsaPublicKeyConverterUtility;
+import com.example.IAM_SERVER.Keys.domain.exceptions.InvalidJwtTokenException;
+import com.example.IAM_SERVER.Keys.domain.ports.out.NimbusJwtVerifier;
+
+import com.example.IAM_SERVER.Keys.domain.ports.out.database.KeyRepository;
+import com.nimbusds.jose.JOSEException;
+import com.nimbusds.jose.JWSAlgorithm;
+import com.nimbusds.jose.crypto.RSASSAVerifier;
+import com.nimbusds.jwt.SignedJWT;
+
+import org.springframework.stereotype.Component;
+
+import java.security.interfaces.RSAPublicKey;
+import java.text.ParseException;
+
+@Component
+public final class Rs256JwtVerifier
+        implements NimbusJwtVerifier<String> {
+
+    private final KeyRepository keyRepository;
+
+    public Rs256JwtVerifier(
+            KeyRepository keyRepository
+    ) {
+        this.keyRepository = keyRepository;
+    }
+
+    @Override
+    public void verify(String token) {
+
+        // 1. Validate token input
+        if (token == null || token.isBlank()) {
+            throw new InvalidJwtTokenException(
+                    "JWT token cannot be null or blank"
+            );
+        }
+
+        // 2. Parse JWT
+        SignedJWT signedJWT;
+
+        try {
+            signedJWT = SignedJWT.parse(token);
+
+        } catch (ParseException exception) {
+            throw new InvalidJwtTokenException(
+                    "Invalid JWT compact format",
+                    exception
+            );
+        }
+
+        // 3. Validate signing algorithm
+        JWSAlgorithm algorithm =
+                signedJWT.getHeader().getAlgorithm();
+
+        if (!JWSAlgorithm.RS256.equals(algorithm)) {
+            throw new InvalidJwtTokenException(
+                    "Unsupported JWT signing algorithm: " + algorithm
+            );
+        }
+
+        // 4. Extract key ID (kid)
+        String kid = signedJWT.getHeader().getKeyID();
+
+        if (kid == null || kid.isBlank()) {
+            throw new InvalidJwtTokenException(
+                    "JWT header does not contain a valid key ID"
+            );
+        }
+
+        // 5. Query database adapter using kid
+        String publicKeyValue;
+
+        try {
+            publicKeyValue = keyRepository
+                    .findPublicKeyByKid(kid)
+                    .orElseThrow(() ->
+                            new InvalidJwtTokenException(
+                                    "No public key found for kid: " + kid
+                            )
+                    );
+
+        } catch (InvalidJwtTokenException exception) {
+            throw exception;
+
+        } catch (RuntimeException exception) {
+            throw new InvalidJwtTokenException(
+                    "Unable to retrieve public key from database",
+                    exception
+            );
+        }
+
+        // 6. Convert stored public key into RSA PublicKey
+        RSAPublicKey publicKey;
+
+        try {
+            publicKey =
+                    RsaPublicKeyConverterUtility.fromString(
+                            publicKeyValue
+                    );
+
+        } catch (IllegalArgumentException | IllegalStateException exception) {
+            throw new InvalidJwtTokenException(
+                    "Unable to reconstruct RSA public key",
+                    exception
+            );
+        }
+
+        // 7. Verify JWT signature
+        verifySignature(signedJWT, publicKey);
+    }
+
+    private void verifySignature(
+            SignedJWT signedJWT,
+            RSAPublicKey publicKey
+    ) {
+
+        try {
+            RSASSAVerifier verifier =
+                    new RSASSAVerifier(publicKey);
+
+            boolean valid = signedJWT.verify(verifier);
+
+            if (!valid) {
+                throw new InvalidJwtTokenException(
+                        "JWT signature verification failed"
+                );
+            }
+
+        } catch (JOSEException exception) {
+            throw new InvalidJwtTokenException(
+                    "An error occurred while verifying JWT signature",
+                    exception
+            );
+        }
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Keys\adapters\out\JwtRefreshTokenAdapters\RefreshTokenRotationWorker.java
+==================================================
+package com.example.IAM_SERVER.Keys.adapters.out.JwtRefreshTokenAdapters;
+
+
+import com.example.IAM_SERVER.Keys.Dtos.RefreshTokenResultDto;
+import com.example.IAM_SERVER.Keys.domain.exceptions.InvalidRefreshTokenException;
+import com.example.IAM_SERVER.Keys.domain.model.RefreshToken;
+import com.example.IAM_SERVER.Keys.domain.model.TokenHash;
+import com.example.IAM_SERVER.Keys.domain.ports.out.RefreshTokenGeneratorPort;
+import com.example.IAM_SERVER.Keys.domain.ports.out.RefreshTokenHasherPort;
+import com.example.IAM_SERVER.Keys.domain.ports.out.RefreshTokenRotationWorkerPort;
+import com.example.IAM_SERVER.Keys.domain.ports.out.database.RefreshTokenRepositoryPort;
+
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Component;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.UUID;
+
+@Component
+@RequiredArgsConstructor
+public class RefreshTokenRotationWorker
+        implements RefreshTokenRotationWorkerPort {
+
+    private final RefreshTokenRepositoryPort refreshTokenRepository;
+    private final RefreshTokenGeneratorPort refreshTokenGenerator;
+    private final RefreshTokenHasherPort refreshTokenHasher;
+    private final Clock clock;
+
+    private static final Duration REFRESH_TOKEN_LIFETIME =
+            Duration.ofDays(30);
+
+    @Override
+    @Transactional
+    public RefreshTokenResultDto rotate(RefreshToken existingToken) {
+
+        // 1. Lock and recheck the old token.
+        RefreshToken lockedToken = refreshTokenRepository
+                .findUsableByTokenHashForUpdate(existingToken.getTokenHash())
+                .orElseThrow(() -> new InvalidRefreshTokenException(
+                        "Refresh token is invalid, expired, or already revoked"
+                ));
+
+        // 2. Generate replacement raw token.
+        String newRawToken = refreshTokenGenerator.generateRefreshToken();
+
+        // 3. Hash the replacement.
+        TokenHash newTokenHash = refreshTokenHasher.hash(newRawToken);
+
+        // 4. Create replacement aggregate.
+        Instant now = Instant.now(clock);
+
+        Instant expiresAt = now.plus(REFRESH_TOKEN_LIFETIME);
+
+        RefreshToken replacementToken = new RefreshToken(
+                UUID.randomUUID(),
+                lockedToken.getPlatformAdminId(),
+                newTokenHash,
+                lockedToken.getFamilyId(),
+                now,
+                expiresAt,
+                false,
+                null
+        );
+
+        // 5. Insert replacement first because of the replaced_by FK.
+        refreshTokenRepository.save(replacementToken);
+
+        // 6. Mark old token as replaced.
+        int updatedRows = refreshTokenRepository.markAsReplaced(
+                lockedToken.getRefreshTokenId(),
+                replacementToken.getRefreshTokenId(),
+                lockedToken.getPlatformAdminId(),
+                lockedToken.getFamilyId()
+        );
+
+        if (updatedRows != 1) {
+            throw new IllegalStateException(
+                    "Refresh token rotation failed"
+            );
+        }
+
+        // 7. Return raw token and its expiry.
+        return new RefreshTokenResultDto(
+                newRawToken,
+                expiresAt
+        );
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Keys\adapters\out\JwtRefreshTokenAdapters\RefreshTokenValidator.java
+==================================================
+package com.example.IAM_SERVER.Keys.adapters.out.JwtRefreshTokenAdapters;
+
+import com.example.IAM_SERVER.Keys.domain.exceptions.InvalidRefreshTokenException;
+import com.example.IAM_SERVER.Keys.domain.model.RefreshToken;
+import com.example.IAM_SERVER.Keys.domain.model.TokenHash;
+
+import com.example.IAM_SERVER.Keys.domain.ports.out.RefreshTokenHasherPort;
+import com.example.IAM_SERVER.Keys.domain.ports.out.RefreshTokenValidatorPort;
+import com.example.IAM_SERVER.Keys.domain.ports.out.database.RefreshTokenRepositoryPort;
+
+import lombok.RequiredArgsConstructor;
+
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.Instant;
+
+@Service
+@RequiredArgsConstructor
+public class RefreshTokenValidator
+        implements RefreshTokenValidatorPort {
+
+    private final RefreshTokenHasherPort tokenHasher;
+
+    private final RefreshTokenRepositoryPort refreshTokenRepository;
+
+
+    @Override
+    @Transactional(readOnly = true)
+    public RefreshToken validateRefreshToken(String rawToken) {
+
+        // 1. Check incoming raw token.
+        if (rawToken == null || rawToken.isBlank()) {
+            throw new InvalidRefreshTokenException(
+                    "Refresh token is missing or invalid"
+            );
+        }
+
+        // 2. Hash the incoming token.
+        TokenHash tokenHash = tokenHasher.hash(rawToken);
+
+        // 3. Find the corresponding token in the database.
+        RefreshToken refreshToken = refreshTokenRepository
+                .findByTokenHash(tokenHash)
+                .orElseThrow(() -> new InvalidRefreshTokenException(
+                        "Refresh token does not exist"
+                ));
+
+        // 4. Validate revocation and expiration.
+        if (!refreshToken.isUsableAt(Instant.now())) {
+            throw new InvalidRefreshTokenException(
+                    "Refresh token is expired or revoked"
+            );
+        }
+
+        // 5. Return the verified domain aggregate.
+        return refreshToken;
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Keys\adapters\out\JwtRefreshTokenAdapters\SecureRefreshTokenGenerator.java
+==================================================
+package com.example.IAM_SERVER.Keys.adapters.out.JwtRefreshTokenAdapters;
+
+import com.example.IAM_SERVER.Keys.domain.ports.out.RefreshTokenGeneratorPort;
+import org.springframework.stereotype.Component;
+
+import java.security.SecureRandom;
+import java.util.Base64;
+@Component
+public final class SecureRefreshTokenGenerator
+        implements RefreshTokenGeneratorPort {
+
+    private static final int TOKEN_BYTE_LENGTH = 32;
+
+    private static final Base64.Encoder BASE64_URL_ENCODER =
+            Base64.getUrlEncoder().withoutPadding();
+
+    private final SecureRandom secureRandom;
+
+    public SecureRefreshTokenGenerator() {
+        this.secureRandom = new SecureRandom();
+    }
+
+    @Override
+    public String generateRefreshToken() {
+
+        byte[] randomBytes = new byte[TOKEN_BYTE_LENGTH];
+
+        secureRandom.nextBytes(randomBytes);
+
+        return BASE64_URL_ENCODER.encodeToString(randomBytes);
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Keys\adapters\out\JwtRefreshTokenAdapters\Sha256RefreshTokenHasher.java
+==================================================
+package com.example.IAM_SERVER.Keys.adapters.out.JwtRefreshTokenAdapters;
+
+
+
+import com.example.IAM_SERVER.Keys.domain.model.TokenHash;
+import com.example.IAM_SERVER.Keys.domain.ports.out.RefreshTokenHasherPort;
+import org.springframework.stereotype.Component;
+
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
+import java.util.Objects;
+@Component
+public final class Sha256RefreshTokenHasher
+        implements RefreshTokenHasherPort {
+
+    @Override
+    public TokenHash hash(String rawToken) {
+
+        Objects.requireNonNull(
+                rawToken,
+                "Raw refresh token cannot be null"
+        );
+
+        if (rawToken.isBlank()) {
+            throw new IllegalArgumentException(
+                    "Raw refresh token cannot be blank"
+            );
+        }
+
+        try {
+            MessageDigest digest =
+                    MessageDigest.getInstance("SHA-256");
+
+            byte[] hashBytes = digest.digest(
+                    rawToken.getBytes(StandardCharsets.UTF_8)
+            );
+
+            String hashHex = HexFormat.of()
+                    .formatHex(hashBytes);
+
+            return new TokenHash(hashHex);
+
+        } catch (NoSuchAlgorithmException exception) {
+
+            throw new IllegalStateException(
+                    "SHA-256 algorithm is unavailable",
+                    exception
+            );
+        }
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Keys\adapters\out\LoadKeyStoreFromfile\FileLoadKeyStore.java
+==================================================
+
+package com.example.IAM_SERVER.Keys.adapters.out.LoadKeyStoreFromfile;
+
+import com.example.IAM_SERVER.Keys.Config.EnnConfigClasses.KeyStoreEnvProperties;
+import com.example.IAM_SERVER.Keys.domain.ports.out.LoadKeyStore;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.KeyStore;
+import java.security.KeyStoreException;
+import java.security.NoSuchAlgorithmException;
+import java.security.cert.CertificateException;
+
+public final class FileLoadKeyStore implements LoadKeyStore {
+
+    private final String keyStoreType;
+
+    public FileLoadKeyStore(KeyStoreEnvProperties properties) {
+
+        if (properties == null) {
+            throw new IllegalArgumentException(
+                    "Keystore properties must not be null."
+            );
+        }
+
+        String type = properties.type();
+
+        if (type == null || type.isBlank()) {
+            throw new IllegalArgumentException(
+                    "Keystore type must not be blank."
+            );
+        }
+
+        type = type.trim();
+
+        // Validate that Java supports this keystore type.
+        try {
+            KeyStore.getInstance(type);
+        } catch (KeyStoreException exception) {
+            throw new IllegalArgumentException(
+                    "Unsupported keystore type: " + type,
+                    exception
+            );
+        }
+
+        this.keyStoreType = type;
+    }
+
+    @Override
+    public KeyStore loadkeyStore(Path keystorePath, char[] password) {
+
+        if (keystorePath == null || password == null) {
+            throw new IllegalArgumentException(
+                    "Keystore path and password must not be null."
+            );
+        }
+
+        try {
+            KeyStore keyStore = KeyStore.getInstance(keyStoreType);
+
+            try (InputStream inputStream =
+                         Files.newInputStream(keystorePath)) {
+                keyStore.load(inputStream, password);
+            }
+
+            return keyStore;
+
+        } catch (KeyStoreException
+                 | IOException
+                 | NoSuchAlgorithmException
+                 | CertificateException exception) {
+
+            throw new KeyStoreLoadingException(
+                    "Unable to load the keystore.", exception
+            );
+        }
+    }
+
+    public static class KeyStoreLoadingException
+            extends RuntimeException {
+
+        public KeyStoreLoadingException(
+                String message, Throwable cause) {
+            super(message, cause);
+        }
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Keys\adapters\out\ReadPasswordFromFile\FileReadPassword.java
+==================================================
+
+package com.example.IAM_SERVER.Keys.adapters.out.ReadPasswordFromFile;
+
+import com.example.IAM_SERVER.Keys.domain.ports.out.GenericInterfaces.ReadPassword;
+import com.example.IAM_SERVER.Utility.FileValidationUtils;
+
+import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.CodingErrorAction;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Arrays;
+import java.util.Base64;
+
+public final class FileReadPassword implements ReadPassword<char[], Path> {
+
+    private static final int EXPECTED_PASSWORD_BYTES = 32;
+    private static final int EXPECTED_BASE64_LENGTH = 44;
+    private static final int MAX_FILE_SIZE = 128;
+
+    @Override
+    public char[] readPassword(Path passwordFile) {
+
+        Path validatedPath = FileValidationUtils.validateAbsolutePath(
+                passwordFile, "Password file"
+        );
+
+        FileValidationUtils.validateReadableRegularFile(
+                validatedPath, "Password file"
+        );
+
+        byte[] fileBytes = null;
+        char[] password = null;
+
+        try {
+            long fileSize = Files.size(validatedPath);
+
+            if (fileSize <= 0 || fileSize > MAX_FILE_SIZE) {
+                throw new InvalidPasswordFileException(
+                        "Password file has an invalid size."
+                );
+            }
+
+            fileBytes = Files.readAllBytes(validatedPath);
+
+            // Decode file bytes as UTF-8, rejecting malformed input.
+            var decoder = StandardCharsets.UTF_8.newDecoder()
+                    .onMalformedInput(CodingErrorAction.REPORT)
+                    .onUnmappableCharacter(CodingErrorAction.REPORT);
+
+            var decoded = decoder.decode(ByteBuffer.wrap(fileBytes));
+
+            password = new char[decoded.remaining()];
+            decoded.get(password);
+
+            // Your PowerShell writer adds no newline or BOM.
+            // Reject unexpected characters rather than trimming them.
+            if (password.length != EXPECTED_BASE64_LENGTH) {
+                throw new InvalidPasswordFileException(
+                        "Password file does not contain the expected password format."
+                );
+            }
+
+            // This validates the Base64 format and expected 32-byte payload.
+            // The decoded bytes are NOT used as the keystore password.
+            byte[] decodedBytes = null;
+
+            try {
+                String encodedPassword = new String(password);
+
+                decodedBytes = Base64.getDecoder().decode(encodedPassword);
+
+                if (decodedBytes.length != EXPECTED_PASSWORD_BYTES) {
+                    throw new InvalidPasswordFileException(
+                            "Password file does not encode 32 random bytes."
+                    );
+                }
+            } catch (IllegalArgumentException exception) {
+                throw new InvalidPasswordFileException(
+                        "Password file does not contain valid Base64.",
+                        exception
+                );
+            } finally {
+                if (decodedBytes != null) {
+                    Arrays.fill(decodedBytes, (byte) 0);
+                }
+            }
+
+            return password;
+
+        } catch (CharacterCodingException exception) {
+            if (password != null) {
+                Arrays.fill(password, '\0');
+            }
+
+            throw new InvalidPasswordFileException(
+                    "Password file is not valid UTF-8.", exception
+            );
+
+        } catch (IOException exception) {
+            if (password != null) {
+                Arrays.fill(password, '\0');
+            }
+
+            throw new PasswordFileReadException(
+                    "Unable to read the password file.", exception
+            );
+
+        } catch (RuntimeException exception) {
+            // Do not erase the array after successfully returning it.
+            // On failure, clear the local password buffer.
+            if (password != null) {
+                Arrays.fill(password, '\0');
+            }
+
+            throw exception;
+
+        } finally {
+            if (fileBytes != null) {
+                Arrays.fill(fileBytes, (byte) 0);
+            }
+        }
+    }
+
+    public static class PasswordFileReadException
+            extends RuntimeException {
+
+        public PasswordFileReadException(String message, Throwable cause) {
+            super(message, cause);
+        }
+    }
+
+    public static class InvalidPasswordFileException
+            extends PasswordFileReadException {
+
+        public InvalidPasswordFileException(String message) {
+            super(message, null);
+        }
+
+        public InvalidPasswordFileException(
+                String message, Throwable cause) {
+            super(message, cause);
+        }
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Keys\applications\Services\ActiveSigningJwtKey\GetActiveJwtKeyService.java
+==================================================
+package com.example.IAM_SERVER.Keys.applications.Services.ActiveSigningJwtKey;
+
+import com.example.IAM_SERVER.Keys.adapters.out.Jpa.JpaRepository.KeyjpaRepository;
+import com.example.IAM_SERVER.Keys.domain.model.ActiveKey;
+import com.example.IAM_SERVER.Keys.domain.ports.out.GetJwtKeys;
+import com.example.IAM_SERVER.Keys.domain.ports.out.LoadJwtKeys;
+
+import com.example.IAM_SERVER.Keys.domain.ports.out.SaveJwtKey;
+import org.springframework.stereotype.Service;
+
+@Service
+public class GetActiveJwtKeyService implements GetJwtKeys {
+
+    final private KeyjpaRepository repository;
+    final private LoadJwtKeys loader ;
+    final private SaveJwtKey saver;
+
+       public GetActiveJwtKeyService(KeyjpaRepository repo , LoadJwtKeys  loader, SaveJwtKey saver){
+           this.loader = loader;
+           this.saver =  saver ;
+           this.repository = repo ;
+
+       }
+
+@Override
+public ActiveKey getJwtkeys(){
+           if(repository.existsAnyKey()){
+               System.out.println("hey i m going to laod the jwtkey from db");
+               return loader.loadkey();
+           } else{
+               System.out.println("jwt doesnt exist in db so generating");
+               return saver.saveJwtKey();
+           }
+       }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Keys\applications\Services\ActiveSigningJwtKey\LoadSigningKeyService.java
+==================================================
+
+package com.example.IAM_SERVER.Keys.applications.Services.ActiveSigningJwtKey;
+
+import com.example.IAM_SERVER.Keys.Utility.RsaPublicKeyConverterUtility;
+import com.example.IAM_SERVER.Keys.domain.model.ActiveKey;
+import com.example.IAM_SERVER.Keys.domain.model.SigningKeys;
+import com.example.IAM_SERVER.Keys.domain.ports.out.DekKeyEncryptor;
+
+
+
+import com.example.IAM_SERVER.Keys.domain.ports.out.LoadJwtKeys;
+import com.example.IAM_SERVER.Keys.domain.ports.out.MasterEncryptionKeyManager;
+import com.example.IAM_SERVER.Keys.domain.ports.out.database.KeyRepository;
+
+import org.springframework.stereotype.Service;
+
+import javax.crypto.SecretKey;
+import java.security.PrivateKey;
+import java.security.PublicKey;
+import java.util.Base64;
+import java.util.Objects;
+
+@Service
+public final class LoadSigningKeyService  implements LoadJwtKeys {
+
+    private final KeyRepository keyRepository;
+    private final MasterEncryptionKeyManager encryptionKeyManager;
+    private final DekKeyEncryptor keyEncryptor;
+
+    public LoadSigningKeyService(
+            KeyRepository keyRepository,
+            MasterEncryptionKeyManager  encryptionKeyManager,
+            DekKeyEncryptor keyEncryptor
+    ) {
+        this.keyRepository = Objects.requireNonNull(keyRepository);
+        this.encryptionKeyManager =
+                Objects.requireNonNull(encryptionKeyManager);
+        this.keyEncryptor = Objects.requireNonNull(keyEncryptor);
+    }
+
+    public ActiveKey loadkey() {
+
+        // 1. Retrieve the active signing-key record.
+        SigningKeys signingKey = keyRepository
+                .findActiveSigningKey()
+                .orElseThrow(() ->
+                        new IllegalStateException(
+                                "No active signing key exists in the database."
+                        )
+                );
+
+        // 2. Unwrap the DEK using the master encryption key.
+        SecretKey dek = encryptionKeyManager.decrypt(
+                signingKey.getWrapped_dek()
+        );
+
+        // 3. Decrypt and reconstruct the RSA private key.
+        PrivateKey privateKey = keyEncryptor.decrypt(
+                dek,
+                signingKey.getEncrypted_private_key()
+        );
+
+        // 4. Decode the stored Base64 public key.
+        byte[] publicKeyBytes;
+
+        try {
+            publicKeyBytes = Base64.getDecoder().decode(
+                    signingKey.getPublickey()
+            );
+        } catch (IllegalArgumentException exception) {
+            throw new IllegalStateException(
+                    "Stored public key is not valid Base64.",
+                    exception
+            );
+        }
+
+        // 5. Reconstruct the Java PublicKey object.
+        final PublicKey publicKey;
+
+
+            publicKey =
+                    RsaPublicKeyConverterUtility.fromString(
+                            signingKey.getPublickey()
+                    );
+
+
+
+
+        // 6. Return the fully reconstructed active key.
+        return new ActiveKey(
+                signingKey.getKid(),
+                privateKey,
+                publicKey,
+                signingKey.getalgoritham(),
+                signingKey.getstatus(),
+                signingKey.getActivated_at()
+        );
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Keys\applications\Services\ActiveSigningJwtKey\SaveSigningKeyService.java
+==================================================
+package com.example.IAM_SERVER.Keys.applications.Services.ActiveSigningJwtKey;
+
+import com.example.IAM_SERVER.Keys.Utility.RsaPublicKeyConverterUtility;
+import com.example.IAM_SERVER.Keys.domain.exceptions.SigningKeyCreationException;
+import com.example.IAM_SERVER.Keys.domain.model.ActiveKey;
+import com.example.IAM_SERVER.Keys.domain.model.Algoritham;
+import com.example.IAM_SERVER.Keys.domain.model.Keystatus;
+import com.example.IAM_SERVER.Keys.domain.model.Kid;
+import com.example.IAM_SERVER.Keys.domain.model.SigningKeys;
+import com.example.IAM_SERVER.Keys.domain.model.publickey;
+import com.example.IAM_SERVER.Keys.domain.ports.out.DekKeyEncryptor;
+
+
+
+import com.example.IAM_SERVER.Keys.domain.ports.out.GenerateDekKey;
+import com.example.IAM_SERVER.Keys.domain.ports.out.MasterEncryptionKeyManager;
+import com.example.IAM_SERVER.Keys.domain.ports.out.SaveJwtKey;
+import com.example.IAM_SERVER.Keys.domain.ports.out.concretInterfaces.GenerateKeys.GenerateJwtKeys;
+
+import com.example.IAM_SERVER.Keys.domain.ports.out.database.KeyRepository;
+
+import org.springframework.stereotype.Service;
+
+import javax.crypto.SecretKey;
+import java.security.KeyPair;
+import java.time.Instant;
+import java.util.UUID;
+
+@Service
+public class SaveSigningKeyService implements SaveJwtKey {
+
+    private final GenerateJwtKeys rsaKeyGenerator;
+    private final GenerateDekKey dekGenerator;
+    private final DekKeyEncryptor keyEncryptor;
+    private final MasterEncryptionKeyManager encryptionKeyManager;
+    private final KeyRepository keyRepository;
+
+    public SaveSigningKeyService(
+            GenerateJwtKeys rsaKeyGenerator,
+            GenerateDekKey dekGenerator,
+            DekKeyEncryptor keyEncryptor,
+            MasterEncryptionKeyManager encryptionKeyManager,
+            KeyRepository keyRepository
+    ) {
+        this.rsaKeyGenerator = rsaKeyGenerator;
+        this.dekGenerator = dekGenerator;
+        this.keyEncryptor = keyEncryptor;
+        this.encryptionKeyManager = encryptionKeyManager;
+        this.keyRepository = keyRepository;
+    }
+
+    @Override
+    public ActiveKey saveJwtKey() {
+        try {
+            // 1. Generate the RSA public/private key pair.
+            KeyPair keyPair = rsaKeyGenerator.generatekey();
+
+            // 2. Generate a fresh AES DEK for this RSA private key.
+            SecretKey dek = dekGenerator.generate();
+
+            // 3. Encrypt the RSA private key using the DEK.
+            String encryptedPrivateKey =
+                    keyEncryptor.encrypt(dek, keyPair.getPrivate());
+
+            // 4. Wrap the DEK using the master encryption key.
+            String wrappedDek =
+                    encryptionKeyManager.encrypt(dek);
+
+            // 5. Create the key identifier.
+            String kidValue = UUID.randomUUID().toString();
+
+            // 6. Encode the public key for storage.
+            String publicKeyValue = RsaPublicKeyConverterUtility.toString(keyPair.getPublic());
+
+            // 7. Establish lifecycle timestamps.
+            Instant now = Instant.now();
+
+            // 8. Create domain value objects.
+            Kid kid = new Kid(kidValue);
+            publickey publicKey = new publickey(publicKeyValue);
+
+            // 9. Build the domain model for persistence.
+            SigningKeys signingKeys = new SigningKeys(
+                    kid,
+                    publicKey,
+                    encryptedPrivateKey,
+                    wrappedDek,
+                    Algoritham.RSA,
+                    Keystatus.ACTIVE,
+                    now,       // created_at
+                    now,       // updated_at
+                    now,       // activated_at
+                    null,      // expired_at
+                    null       // retire_at
+            );
+
+            // 10. Persist the signing-key record.
+            keyRepository.save(signingKeys);
+
+            // 11. Return the usable in-memory key only after saving.
+            return new ActiveKey(
+                    kidValue,
+                    keyPair.getPrivate(),
+                    keyPair.getPublic(),
+                    Algoritham.RSA,
+                    Keystatus.ACTIVE,
+                    now
+            );
+
+        } catch (Exception exception) {
+            throw new SigningKeyCreationException(
+                    "Failed to generate and save the signing key.",
+                    exception
+            );
+        }
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Keys\applications\Services\EncryptionKeyServices\AesEncryptionKeyLoaderService.java
+==================================================
+package com.example.IAM_SERVER.Keys.applications.Services.EncryptionKeyServices;
+
+import com.example.IAM_SERVER.Keys.Config.EnnConfigClasses.KeyStoreEnvProperties;
+import com.example.IAM_SERVER.Keys.Config.EnnConfigClasses.KeyStorePasswordProperties;
+
+import com.example.IAM_SERVER.Keys.adapters.out.EncryptionKeyAdapters.GenerateKeyPair.AesGcmMasterEncryptionKeyManager;
+
+
+import com.example.IAM_SERVER.Keys.domain.ports.out.GenericInterfaces.ReadPassword;
+
+import com.example.IAM_SERVER.Keys.domain.ports.out.GetMasterEncryptionKey;
+import com.example.IAM_SERVER.Keys.domain.ports.out.LoadKeyStore;
+import com.example.IAM_SERVER.Keys.domain.ports.out.MasterEncryptionKeyManager;
+import com.example.IAM_SERVER.Utility.FileValidationUtils;
+import org.springframework.stereotype.Service;
+
+import javax.crypto.SecretKey;
+import java.nio.file.Path;
+import java.security.KeyStore;
+import java.util.Arrays;
+
+@Service
+public final class AesEncryptionKeyLoaderService {
+
+    private final KeyStoreEnvProperties keyStoreProperties;
+    private final KeyStorePasswordProperties passwordProperties;
+
+    private final ReadPassword<char[], Path> passwordReader;
+    private final LoadKeyStore keyStoreLoader;
+    private final GetMasterEncryptionKey<SecretKey> getAesKey;
+
+    public  AesEncryptionKeyLoaderService(
+            KeyStoreEnvProperties keyStoreProperties,
+            KeyStorePasswordProperties passwordProperties,
+            ReadPassword<char[], Path> passwordReader,
+            LoadKeyStore keyStoreLoader,
+            GetMasterEncryptionKey<SecretKey> getAesKey) {
+
+        this.keyStoreProperties = requireNonNull(
+                keyStoreProperties, "Keystore properties");
+
+        this.passwordProperties = requireNonNull(
+                passwordProperties, "Password properties");
+
+        this.passwordReader = requireNonNull(
+                passwordReader, "Password reader");
+
+        this.keyStoreLoader = requireNonNull(
+                keyStoreLoader, "Keystore loader");
+
+        this.getAesKey = requireNonNull(
+                getAesKey, "AES key retriever");
+    }
+
+    public MasterEncryptionKeyManager loadEncryptionKey() {
+
+        Path keyStorePath = keyStoreProperties.path();
+        Path passwordPath = passwordProperties.path();
+
+        char[] password = null;
+
+        try {
+            // 1. Validate both configured paths.
+            FileValidationUtils.validateAbsolutePath(
+                    keyStorePath, "Keystore path");
+
+            FileValidationUtils.validateAbsolutePath(
+                    passwordPath, "Password file path");
+
+            // 2. Validate both files before reading anything.
+            FileValidationUtils.validateReadableRegularFile(
+                    keyStorePath, "Keystore file");
+
+            FileValidationUtils.validateReadableRegularFile(
+                    passwordPath, "Password file");
+
+            // 3. Read the keystore password.
+            password = passwordReader.readPassword(passwordPath);
+
+            if (password == null || password.length == 0) {
+                throw new EncryptionKeyLoadException(
+                        "The keystore password is empty.");
+            }
+
+            // 4. Load the existing keystore.
+            KeyStore keyStore =
+                    keyStoreLoader.loadkeyStore(keyStorePath, password);
+
+            if (keyStore == null) {
+                throw new EncryptionKeyLoadException(
+                        "The keystore loader returned null.");
+            }
+
+            // 5. Retrieve and validate the AES key.
+            // GetAesKey performs algorithm-specific validation and
+            // constructs the EncryptionKey domain object.
+            SecretKey  encryptionKey = getAesKey.getkey(
+                    keyStore,
+                    "iam-encryption-key",
+                    password
+            );
+
+            if (encryptionKey == null) {
+                throw new EncryptionKeyLoadException(
+                        "The AES key retriever returned null.");
+            }
+System.out.println("succesfully loaded the encryption key from the fileystem");
+
+            return new AesGcmMasterEncryptionKeyManager(encryptionKey);
+
+        } catch (EncryptionKeyLoadException exception) {
+            throw exception;
+
+        } catch (RuntimeException exception) {
+            throw new EncryptionKeyLoadException(
+                    "Unable to load the application's encryption key.",
+                    exception
+            );
+
+        } finally {
+            // 7. Clear the password on both success and failure.
+            if (password != null) {
+                Arrays.fill(password, '\0');
+            }
+        }
+    }
+
+    private static <T> T requireNonNull(T value, String name) {
+        if (value == null) {
+            throw new IllegalArgumentException(
+                    name + " must not be null.");
+        }
+
+        return value;
+    }
+
+    public static final class EncryptionKeyLoadException
+            extends RuntimeException {
+
+        public EncryptionKeyLoadException(String message) {
+            super(message);
+        }
+
+        public EncryptionKeyLoadException(
+                String message, Throwable cause) {
+            super(message, cause);
+        }
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Keys\applications\Services\RefreshTokenServices\GenerateRefreshTokenService.java
+==================================================
+
+package com.example.IAM_SERVER.Keys.applications.Services.RefreshTokenServices;
+
+
+
+import com.example.IAM_SERVER.Keys.Dtos.RefreshTokenResultDto;
+import com.example.IAM_SERVER.Keys.domain.model.RefreshToken;
+import com.example.IAM_SERVER.Keys.domain.model.TokenHash;
+import com.example.IAM_SERVER.Keys.domain.ports.out.RefreshTokenGeneratorPort;
+import com.example.IAM_SERVER.Keys.domain.ports.out.RefreshTokenHasherPort;
+import com.example.IAM_SERVER.Keys.domain.ports.out.database.RefreshTokenRepositoryPort;
+
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.UUID;
+
+@Service
+public class GenerateRefreshTokenService {
+
+    private static final Duration REFRESH_TOKEN_LIFETIME =
+            Duration.ofDays(30);
+
+    private final RefreshTokenGeneratorPort tokenGenerator;
+    private final RefreshTokenHasherPort tokenHasher;
+    private final RefreshTokenRepositoryPort refreshTokenRepository;
+    private final Clock clock;
+
+    public GenerateRefreshTokenService(
+            RefreshTokenGeneratorPort tokenGenerator,
+            RefreshTokenHasherPort tokenHasher,
+            RefreshTokenRepositoryPort refreshTokenRepository,
+            Clock clock
+    ) {
+        this.tokenGenerator = tokenGenerator;
+        this.tokenHasher = tokenHasher;
+        this.refreshTokenRepository = refreshTokenRepository;
+        this.clock = clock;
+    }
+
+    @Transactional
+    public RefreshTokenResultDto generateFirstTimeRefreshToken(UUID platformAdminId) {
+
+        // 1. Create a new session family.
+        UUID familyId = UUID.randomUUID();
+
+        // 2. Generate the raw refresh token.
+        String rawToken = tokenGenerator.generateRefreshToken();
+
+        // 3. Hash the raw refresh token.
+        TokenHash tokenHash = tokenHasher.hash(rawToken);
+
+        // 4. Generate token identity and timestamps.
+        UUID refreshTokenId = UUID.randomUUID();
+
+        Instant createdAt = Instant.now(clock);
+        Instant expiresAt = createdAt.plus(REFRESH_TOKEN_LIFETIME);
+
+        // 5. Create the refresh-token aggregate.
+        RefreshToken refreshToken = new RefreshToken(
+                refreshTokenId,
+                platformAdminId,
+                tokenHash,
+                familyId,
+                createdAt,
+                expiresAt,
+                false,
+                null
+        );
+
+        // 6. Persist the refresh-token aggregate.
+        refreshTokenRepository.save(refreshToken);
+
+        // 7. Return the raw refresh token and its expiration time.
+        return new RefreshTokenResultDto(
+                rawToken,
+                expiresAt
+        );
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Keys\applications\Services\RefreshTokenServices\RefreshTokenRotationService.java
+==================================================
+package com.example.IAM_SERVER.Keys.applications.Services.RefreshTokenServices;
+
+
+import com.example.IAM_SERVER.Keys.Dtos.AccessTokenResultDto;
+
+import com.example.IAM_SERVER.Keys.Dtos.RefreshAuthenticationResult;
+import com.example.IAM_SERVER.Keys.Dtos.RefreshTokenResultDto;
+import com.example.IAM_SERVER.Keys.domain.model.RefreshToken;
+import com.example.IAM_SERVER.Keys.domain.ports.out.PlatformAdminJwtService;
+import com.example.IAM_SERVER.Keys.domain.ports.out.RefreshTokenRotationPort;
+import com.example.IAM_SERVER.Keys.domain.ports.out.RefreshTokenRotationWorkerPort;
+import com.example.IAM_SERVER.Keys.domain.ports.out.RefreshTokenValidatorPort;
+
+import com.example.IAM_SERVER.platformAdmin.Dtos.PlatformAdminAuthenticationResult;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+@Service
+@RequiredArgsConstructor
+public class RefreshTokenRotationService
+        implements RefreshTokenRotationPort {
+
+    private final RefreshTokenValidatorPort refreshTokenValidator;
+    private final RefreshTokenRotationWorkerPort rotationWorker;
+    private final PlatformAdminJwtService platformAdminJwtService;
+
+    @Override
+    @Transactional
+    public
+    RefreshAuthenticationResult  rotateRefreshToken(
+            String rawRefreshToken
+    ) {
+
+        // 1. Validate incoming refresh token.
+        RefreshToken existingToken =
+                refreshTokenValidator.validateRefreshToken(rawRefreshToken);
+
+        // 2. Generate new access token for the same admin.
+        AccessTokenResultDto accessToken =
+                platformAdminJwtService.generateToken(
+                        existingToken.getPlatformAdminId()
+                );
+
+        // 3. Rotate old refresh token.
+        RefreshTokenResultDto refreshToken =
+                rotationWorker.rotate(existingToken);
+
+        // 4. Combine both results.
+        return new RefreshAuthenticationResult(
+                accessToken,
+                refreshToken
+        );
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Keys\applications\Services\RefreshTokenServices\RevokeRefreshTokenFamilyService.java
+==================================================
+package com.example.IAM_SERVER.Keys.applications.Services.RefreshTokenServices;
+
+import com.example.IAM_SERVER.Keys.domain.model.RefreshToken;
+import com.example.IAM_SERVER.Keys.domain.model.TokenHash;
+import com.example.IAM_SERVER.Keys.domain.ports.in.RevokeRefreshTokenFamilyPort;
+import com.example.IAM_SERVER.Keys.domain.ports.out.RefreshTokenHasherPort;
+import com.example.IAM_SERVER.Keys.domain.ports.out.database.RefreshTokenRepositoryPort;
+import lombok.RequiredArgsConstructor;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.util.Optional;
+import java.util.UUID;
+
+@Service
+@RequiredArgsConstructor
+public class RevokeRefreshTokenFamilyService
+        implements RevokeRefreshTokenFamilyPort {
+
+    private final RefreshTokenHasherPort tokenHasher;
+    private final RefreshTokenRepositoryPort refreshTokenRepository;
+
+    @Override
+    @Transactional
+    public void revokeFamily(String rawRefreshToken) {
+
+        // No cookie/token: nothing to revoke.
+        if (rawRefreshToken == null || rawRefreshToken.isBlank()) {
+            return;
+        }
+
+        // 1. Hash the incoming raw token.
+        TokenHash tokenHash = tokenHasher.hash(rawRefreshToken);
+
+        // 2. Find the token record to identify its family.
+        Optional<RefreshToken> existingToken =
+                refreshTokenRepository.findByTokenHash(tokenHash);
+
+        // 3. Unknown token: logout remains successful and idempotent.
+        if (existingToken.isEmpty()) {
+            return;
+        }
+
+        // 4. Get the family ID.
+        UUID familyId = existingToken.get().getFamilyId();
+
+        // 5. Revoke every token belonging to this family.
+        refreshTokenRepository.revokeAllByFamilyId(familyId);
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Keys\Config\ClockConfiguration.java
+==================================================
+package com.example.IAM_SERVER.Keys.Config;
+
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+
+import java.time.Clock;
+
+@Configuration
+public class ClockConfiguration {
+
+    @Bean
+    public Clock clock() {
+        return Clock.systemUTC();
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Keys\Config\CookieConfiguration.java
+==================================================
+package com.example.IAM_SERVER.Keys.Config;
+
+import com.example.IAM_SERVER.Keys.Config.CookieProperties;
+import jakarta.annotation.PostConstruct;
+import lombok.RequiredArgsConstructor;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.context.annotation.Configuration;
+
+@Configuration
+@EnableConfigurationProperties(CookieProperties.class)
+@RequiredArgsConstructor
+public class CookieConfiguration {
+
+    private final CookieProperties cookieProperties;
+
+
+    @PostConstruct
+    public void validateCookieConfiguration() {
+
+        validateSameSite();
+        validateHttpOnly();
+        validateAccessTokenCookie();
+        validateRefreshTokenCookie();
+    }
+
+
+    private void validateSameSite() {
+
+        String sameSite = cookieProperties.getSameSite();
+
+        if (sameSite == null ||
+                !(sameSite.equals("Strict")
+                        || sameSite.equals("Lax")
+                        || sameSite.equals("None"))) {
+
+            throw new IllegalStateException(
+                    "Invalid SameSite cookie configuration"
+            );
+        }
+
+        if (sameSite.equals("None") && !cookieProperties.isSecure()) {
+
+            throw new IllegalStateException(
+                    "SameSite=None requires Secure=true"
+            );
+        }
+    }
+
+
+    private void validateHttpOnly() {
+
+        if (!cookieProperties.isHttpOnly()) {
+
+            throw new IllegalStateException(
+                    "HttpOnly must be enabled for authentication cookies"
+            );
+        }
+    }
+
+
+    private void validateAccessTokenCookie() {
+
+        var accessToken = cookieProperties.getAccessToken();
+
+        if (accessToken == null
+                || isBlank(accessToken.getName())
+                || isBlank(accessToken.getPath())) {
+
+            throw new IllegalStateException(
+                    "Invalid access token cookie configuration"
+            );
+        }
+    }
+
+
+    private void validateRefreshTokenCookie() {
+
+        var refreshToken = cookieProperties.getRefreshToken();
+
+        if (refreshToken == null
+                || isBlank(refreshToken.getName())
+                || isBlank(refreshToken.getPath())) {
+
+            throw new IllegalStateException(
+                    "Invalid refresh token cookie configuration"
+            );
+        }
+    }
+
+
+    private boolean isBlank(String value) {
+        return value == null || value.isBlank();
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Keys\Config\CookieProperties.java
+==================================================
+package com.example.IAM_SERVER.Keys.Config;
+
+
+import lombok.Getter;
+import lombok.Setter;
+import org.springframework.boot.context.properties.ConfigurationProperties;
+
+@Getter
+@Setter
+@ConfigurationProperties(prefix = "iam.cookies")
+public class CookieProperties {
+
+    private boolean secure;
+
+    private boolean httpOnly;
+
+    private String sameSite;
+
+    private AccessTokenCookie accessToken = new AccessTokenCookie();
+
+    private RefreshTokenCookie refreshToken = new RefreshTokenCookie();
+
+
+    @Getter
+    @Setter
+    public static class AccessTokenCookie {
+
+        private String name;
+
+        private String path;
+    }
+
+
+    @Getter
+    @Setter
+    public static class RefreshTokenCookie {
+
+        private String name;
+
+        private String path;
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Keys\Config\EnnConfigClasses\KeyStoreEnvProperties.java
+==================================================
+package com.example.IAM_SERVER.Keys.Config.EnnConfigClasses;
+
+
+
+
+import org.springframework.boot.context.properties.ConfigurationProperties;
+
+import java.nio.file.Path;
+
+@ConfigurationProperties(prefix = "iam.keystore")
+public record KeyStoreEnvProperties(
+
+        Path path,
+        String type
+) {
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Keys\Config\EnnConfigClasses\KeyStorePasswordProperties.java
+==================================================
+package com.example.IAM_SERVER.Keys.Config.EnnConfigClasses;
+
+import org.springframework.boot.context.properties.ConfigurationProperties;
+
+import java.nio.file.Path;
+
+@ConfigurationProperties(prefix = "iam.security.keystore-password")
+public record KeyStorePasswordProperties(
+
+
+ Path path
+
+){};
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Keys\Config\EnnConfigClasses\KeystoreProperties.java
+==================================================
+package com.example.IAM_SERVER.Keys.Config.EnnConfigClasses;
+
+public record KeystoreProperties(
+        KeyStoreEnvProperties properties,
+        KeyStorePasswordProperties passwordProperties
+) {
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Keys\Config\JwtKeyLoaderServiceConfig\DekConfiguration.java
+==================================================
+
+package com.example.IAM_SERVER.Keys.Config.JwtKeyLoaderServiceConfig;
+
+import com.example.IAM_SERVER.Keys.adapters.out.EncryptionKeyAdapters.GenerateKeyPair.AesGcmKeyEncryptor;
+
+import com.example.IAM_SERVER.Keys.adapters.out.EncryptionKeyAdapters.GenerateKeyPair.AesGcmKeyGeneratorAdapter;
+import com.example.IAM_SERVER.Keys.domain.ports.out.DekKeyEncryptor;
+import com.example.IAM_SERVER.Keys.domain.ports.out.GenerateDekKey;
+
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+
+@Configuration
+public class DekConfiguration {
+
+    @Bean
+    public GenerateDekKey dekKeyGenerator() {
+        return new AesGcmKeyGeneratorAdapter();
+    }
+
+    @Bean
+    public DekKeyEncryptor dekKeyEncryptor() {
+        return new AesGcmKeyEncryptor();
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Keys\Config\JwtKeyLoaderServiceConfig\JwtKeyConfiguration.java
+==================================================
+
+package com.example.IAM_SERVER.Keys.Config.JwtKeyLoaderServiceConfig;
+
+import com.example.IAM_SERVER.Keys.domain.model.ActiveKey;
+import com.example.IAM_SERVER.Keys.domain.ports.out.GetJwtKeys;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+
+@Configuration
+public class JwtKeyConfiguration {
+
+    @Bean
+    public ActiveKey activeKey(GetJwtKeys getJwtKeys) {
+
+        return getJwtKeys.getJwtkeys();
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Keys\Config\JwtKeyLoaderServiceConfig\SigningKeyConfig.java
+==================================================
+package com.example.IAM_SERVER.Keys.Config.JwtKeyLoaderServiceConfig;
+
+import com.example.IAM_SERVER.Keys.adapters.out.RsaGenerateKeys;
+import com.example.IAM_SERVER.Keys.domain.model.Algoritham;
+import com.example.IAM_SERVER.Keys.domain.ports.out.concretInterfaces.GenerateKeys.GenerateJwtKeys;
+
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+
+@Configuration
+public class SigningKeyConfig {
+
+    @Bean
+    public Algoritham jwtAlgorithm() {
+        return Algoritham.RSA;
+    }
+
+    @Bean
+    public GenerateJwtKeys generateJwtKeys(Algoritham jwtAlgorithm) {
+        return new RsaGenerateKeys(jwtAlgorithm);
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Keys\Config\LoadAesKeyConfig\EncryptionKeyConfiguration.java
+==================================================
+
+package com.example.IAM_SERVER.Keys.Config.LoadAesKeyConfig;
+
+import com.example.IAM_SERVER.Keys.applications.Services.EncryptionKeyServices.AesEncryptionKeyLoaderService;
+
+import com.example.IAM_SERVER.Keys.domain.ports.out.MasterEncryptionKeyManager;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+
+@Configuration
+public class EncryptionKeyConfiguration {
+
+    @Bean
+    public MasterEncryptionKeyManager encryptionKeyManager(
+            AesEncryptionKeyLoaderService loaderService) {
+
+        return loaderService.loadEncryptionKey();
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Keys\Config\LoadAesKeyConfig\KeyStoreAdaptersConfig.java
+==================================================
+package com.example.IAM_SERVER.Keys.Config.LoadAesKeyConfig;
+
+
+import com.example.IAM_SERVER.Keys.adapters.out.EncryptionKeyAdapters.GenerateKeyPair.GetAesKey;
+import com.example.IAM_SERVER.Keys.adapters.out.LoadKeyStoreFromfile.FileLoadKeyStore;
+import com.example.IAM_SERVER.Keys.adapters.out.ReadPasswordFromFile.FileReadPassword;
+import com.example.IAM_SERVER.Keys.domain.ports.out.GenericInterfaces.ReadPassword;
+import com.example.IAM_SERVER.Keys.domain.ports.out.GetMasterEncryptionKey;
+import com.example.IAM_SERVER.Keys.domain.ports.out.LoadKeyStore;
+
+
+import com.example.IAM_SERVER.Keys.Config.EnnConfigClasses.KeyStoreEnvProperties;
+
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+
+import javax.crypto.SecretKey;
+import java.nio.file.Path;
+
+@Configuration
+public class KeyStoreAdaptersConfig {
+
+    @Bean
+    public ReadPassword<char[], Path> passwordReader() {
+        return new FileReadPassword();
+    }
+
+    @Bean
+    public LoadKeyStore keyStoreLoader(
+                    KeyStoreEnvProperties properties) {
+        return new FileLoadKeyStore(properties);
+    }
+
+    @Bean
+    public GetMasterEncryptionKey<SecretKey> aesKeyRetriever() {
+        return new GetAesKey();
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Keys\domain\exceptions\InvalidJwtTokenException.java
+==================================================
+package com.example.IAM_SERVER.Keys.domain.exceptions;
+
+
+import com.example.IAM_SERVER.GlobalErrorHandling.GlobalExceptions.UnauthorizedException;
+
+public class InvalidJwtTokenException extends UnauthorizedException {
+
+    public InvalidJwtTokenException(String message) {
+        super("INVALID_JWT_TOKEN", message);
+    }
+
+    public InvalidJwtTokenException(String message, Throwable cause) {
+        super("INVALID_JWT_TOKEN", message, cause);
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Keys\domain\exceptions\InvalidRefreshTokenException.java
+==================================================
+package com.example.IAM_SERVER.Keys.domain.exceptions;
+
+
+import com.example.IAM_SERVER.GlobalErrorHandling.GlobalExceptions.UnauthorizedException;
+
+public class InvalidRefreshTokenException extends UnauthorizedException {
+
+    public InvalidRefreshTokenException(String message) {
+        super("INVALID_REFRESH_TOKEN", message);
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Keys\domain\exceptions\keystatusException.java
+==================================================
+package com.example.IAM_SERVER.Keys.domain.exceptions;
+
+
+import com.example.IAM_SERVER.GlobalErrorHandling.GlobalExceptions.InternalServerException;
+
+public class keystatusException extends InternalServerException {
+
+    public keystatusException(String message) {
+        super("KEY_STATUS_ERROR", message);
+    }
+
+    public keystatusException(String message, Throwable cause) {
+        super("KEY_STATUS_ERROR", message, cause);
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Keys\domain\exceptions\KidvalueException.java
+==================================================
+package com.example.IAM_SERVER.Keys.domain.exceptions;
+
+
+import com.example.IAM_SERVER.GlobalErrorHandling.GlobalExceptions.BadRequestException;
+
+public class KidvalueException extends BadRequestException {
+
+    public KidvalueException(String message) {
+        super("INVALID_KID_VALUE", message);
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Keys\domain\exceptions\publicKeyvalueException.java
+==================================================
+package com.example.IAM_SERVER.Keys.domain.exceptions;
+
+
+import com.example.IAM_SERVER.GlobalErrorHandling.GlobalExceptions.BadRequestException;
+
+public class publicKeyvalueException extends BadRequestException {
+
+    public publicKeyvalueException(String message) {
+        super("INVALID_PUBLIC_KEY_VALUE", message);
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Keys\domain\exceptions\SigningKeyCreationException.java
+==================================================
+package com.example.IAM_SERVER.Keys.domain.exceptions;
+
+
+import com.example.IAM_SERVER.GlobalErrorHandling.GlobalExceptions.InternalServerException;
+
+public final class SigningKeyCreationException extends InternalServerException {
+
+    public SigningKeyCreationException(String message, Throwable cause) {
+        super("SIGNING_KEY_CREATION_FAILED", message, cause);
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Keys\domain\model\ActiveKey.java
+==================================================
+package com.example.IAM_SERVER.Keys.domain.model;
+
+import java.security.PrivateKey;
+import java.security.PublicKey;
+import java.time.Instant;
+
+public record ActiveKey(
+
+         String key ,
+        PrivateKey privatekey,
+        PublicKey publickey ,
+         Algoritham algoritham ,
+         Keystatus status ,
+         Instant activated_at
+
+
+) {
+}
+
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Keys\domain\model\AdminJwtHeader.java
+==================================================
+package com.example.IAM_SERVER.Keys.domain.model;
+
+public record AdminJwtHeader(
+        String algorithm,
+        String keyId,
+        String type
+) {
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Keys\domain\model\Algoritham.java
+==================================================
+package com.example.IAM_SERVER.Keys.domain.model;
+
+import java.security.interfaces.RSAKey;
+
+public enum  Algoritham {
+
+    RSA ,
+    Aes
+
+
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Keys\domain\model\EncryptionKey.java
+==================================================
+package com.example.IAM_SERVER.Keys.domain.model;
+
+import java.security.PrivateKey;
+
+public record EncryptionKey(
+
+        PrivateKey encryptionkey
+) {
+}
+
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Keys\domain\model\JwtClaims.java
+==================================================
+package com.example.IAM_SERVER.Keys.domain.model;
+
+import java.time.Instant;
+
+public record JwtClaims(
+        String issuer,
+        String subject,
+        String audience,
+        Instant issuedAt,
+        Instant expirationTime,
+        Instant notBefore,
+        String jwtId
+) {
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Keys\domain\model\Keystatus.java
+==================================================
+package com.example.IAM_SERVER.Keys.domain.model;
+
+public enum  Keystatus {
+
+    ACTIVE ,
+    RETIRING,
+    RETIRED,
+
+}
+
+
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Keys\domain\model\KeystoreInitializationStatus.java
+==================================================
+package com.example.IAM_SERVER.Keys.domain.model;
+
+
+
+import java.time.Instant;
+
+public record KeystoreInitializationStatus(
+        Short id,
+        Instant initializedAt
+) {
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Keys\domain\model\KeyStoreType.java
+==================================================
+package com.example.IAM_SERVER.Keys.domain.model;
+
+
+
+
+
+    public enum KeyStoreType {
+
+        PKCS12("PKCS12"),
+        JKS("JKS");
+
+        private final String jcaName;
+
+        KeyStoreType(String jcaName) {
+            this.jcaName = jcaName;
+        }
+
+        public String getJcaName() {
+            return jcaName;
+        }
+    }
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Keys\domain\model\Kid.java
+==================================================
+package com.example.IAM_SERVER.Keys.domain.model;
+
+
+import com.example.IAM_SERVER.Keys.domain.exceptions.KidvalueException;
+import com.example.IAM_SERVER.Keys.domain.exceptions.publicKeyvalueException;
+
+public class Kid {
+   private  String value ;
+
+    public Kid(String incomingvalue){
+
+        if(incomingvalue == null)
+        {
+            throw new publicKeyvalueException("publickey must not be null");
+
+        }
+        if(incomingvalue.isEmpty()){
+            throw new KidvalueException("key kid value should not be empty");
+        }
+
+        if(incomingvalue.isBlank()){
+            throw new KidvalueException("kid must contain letters ");
+
+        }        else{
+            this.value = incomingvalue;
+
+        }
+
+
+
+    }
+
+
+   public  String  getValue( ){
+        return this.value;
+    }
+
+
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Keys\domain\model\PlatformAdminJwtPayload.java
+==================================================
+package com.example.IAM_SERVER.Keys.domain.model;
+
+public record PlatformAdminJwtPayload(
+        String username
+) {
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Keys\domain\model\publickey.java
+==================================================
+package com.example.IAM_SERVER.Keys.domain.model;
+
+import com.example.IAM_SERVER.Keys.domain.exceptions.publicKeyvalueException;
+
+public class publickey {
+
+    private  String value ;
+    public  publickey(String value){
+        if(value == null){
+            throw new publicKeyvalueException("public key must not be null");
+        }
+       else  if(value.isEmpty()){
+            throw new publicKeyvalueException("public key must not be empty");
+        }
+    else if(value.isBlank()) {
+        throw new publicKeyvalueException("publickey shouldnt be empty");
+    }
+    else{
+        this.value= value;
+
+    }
+
+    }
+    String getvalue() {
+       return  this.value = value;
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Keys\domain\model\RefreshToken.java
+==================================================
+
+package com.example.IAM_SERVER.Keys.domain.model;
+
+import java.time.Instant;
+import java.util.Objects;
+import java.util.UUID;
+
+public class RefreshToken {
+
+    private final UUID refreshTokenId;
+    private final UUID platformAdminId;
+    private final TokenHash tokenHash;
+    private final UUID familyId;
+    private final Instant createdAt;
+
+    private Instant expiresAt;
+    private boolean revoked;
+    private UUID replacedBy;
+
+
+    public RefreshToken(
+            UUID refreshTokenId,
+            UUID platformAdminId,
+            TokenHash tokenHash,
+            UUID familyId,
+            Instant createdAt,
+            Instant expiresAt,
+            boolean revoked,
+            UUID replacedBy
+    ) {
+        this.refreshTokenId = Objects.requireNonNull(
+                refreshTokenId, "Refresh token ID cannot be null"
+        );
+
+        this.platformAdminId = Objects.requireNonNull(
+                platformAdminId, "Platform admin ID cannot be null"
+        );
+
+        this.tokenHash = Objects.requireNonNull(
+                tokenHash, "Token hash cannot be null"
+        );
+
+        this.familyId = Objects.requireNonNull(
+                familyId, "Family ID cannot be null"
+        );
+
+        this.createdAt = Objects.requireNonNull(
+                createdAt, "Creation time cannot be null"
+        );
+
+        this.expiresAt = Objects.requireNonNull(
+                expiresAt, "Expiry time cannot be null"
+        );
+
+        if (!expiresAt.isAfter(createdAt)) {
+            throw new IllegalArgumentException(
+                    "Expiry time must be after creation time"
+            );
+        }
+
+        if (replacedBy != null && !revoked) {
+            throw new IllegalArgumentException(
+                    "A replaced token must be revoked"
+            );
+        }
+
+        if (refreshTokenId.equals(replacedBy)) {
+            throw new IllegalArgumentException(
+                    "A refresh token cannot replace itself"
+            );
+        }
+
+        this.revoked = revoked;
+        this.replacedBy = replacedBy;
+    }
+
+
+    public boolean isExpired(Instant now) {
+        Objects.requireNonNull(now, "Current time cannot be null");
+        return !expiresAt.isAfter(now);
+    }
+
+
+    public boolean isUsableAt(Instant now) {
+        return !revoked && !isExpired(now);
+    }
+
+
+    public void revoke() {
+        this.revoked = true;
+    }
+
+
+    public void markAsReplacedBy(UUID replacementTokenId) {
+
+        Objects.requireNonNull(
+                replacementTokenId,
+                "Replacement token ID cannot be null"
+        );
+
+        if (refreshTokenId.equals(replacementTokenId)) {
+            throw new IllegalArgumentException(
+                    "A refresh token cannot replace itself"
+            );
+        }
+
+        if (replacedBy != null) {
+            throw new IllegalStateException(
+                    "This refresh token has already been replaced"
+            );
+        }
+
+        this.revoked = true;
+        this.replacedBy = replacementTokenId;
+    }
+
+
+    public UUID getRefreshTokenId() {
+        return refreshTokenId;
+    }
+
+    public UUID getPlatformAdminId() {
+        return platformAdminId;
+    }
+
+    public TokenHash getTokenHash() {
+        return tokenHash;
+    }
+
+    public UUID getFamilyId() {
+        return familyId;
+    }
+
+    public Instant getCreatedAt() {
+        return createdAt;
+    }
+
+    public Instant getExpiresAt() {
+        return expiresAt;
+    }
+
+    public boolean isRevoked() {
+        return revoked;
+    }
+
+    public UUID getReplacedBy() {
+        return replacedBy;
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Keys\domain\model\SigningKeys.java
+==================================================
+package com.example.IAM_SERVER.Keys.domain.model;
+
+import com.example.IAM_SERVER.Keys.domain.exceptions.KidvalueException;
+import com.example.IAM_SERVER.Keys.domain.exceptions.keystatusException;
+import com.example.IAM_SERVER.Keys.domain.exceptions.publicKeyvalueException;
+import com.example.IAM_SERVER.Keys.domain.model.Algoritham;
+
+import java.time.Instant;
+import java.util.Objects;
+
+public class SigningKeys {
+
+    private Long key_id;
+    private Keystatus status;
+    private Kid kid;
+    private publickey publickey;
+
+    // Base64-encoded AES-GCM payloads
+    private String encrypted_private_key;
+    private String wrapped_dek;
+
+    private Instant created_at;
+    private Instant updated_at;
+    private Instant expired_at;
+    private Algoritham algoritham;
+    private Instant retire_at;
+    private Instant activated_at;
+
+    public SigningKeys() {
+    }
+
+    public SigningKeys(
+            Kid kid,
+            publickey publickey,
+            String encrypted_private_key,
+            String wrapped_dek,
+            Algoritham algoritham,
+            Keystatus status,
+            Instant created_at,
+            Instant updated_at,
+            Instant activated_at,
+            Instant expired_at,
+            Instant retire_at
+    ) {
+        this.kid = Objects.requireNonNull(kid, "Kid must not be null.");
+        this.publickey = Objects.requireNonNull(
+                publickey, "Public key must not be null."
+        );
+
+        setEncrypted_private_key(encrypted_private_key);
+        setWrapped_dek(wrapped_dek);
+
+        this.algoritham = Objects.requireNonNull(
+                algoritham, "Algorithm must not be null."
+        );
+        this.status = Objects.requireNonNull(
+                status, "Status must not be null."
+        );
+        this.created_at = Objects.requireNonNull(
+                created_at, "Creation time must not be null."
+        );
+        this.updated_at = Objects.requireNonNull(
+                updated_at, "Update time must not be null."
+        );
+
+        if (this.updated_at.isBefore(this.created_at)) {
+            throw new IllegalArgumentException(
+                    "Update time cannot be before creation time."
+            );
+        }
+
+        if (status == Keystatus.ACTIVE&& activated_at == null) {
+            throw new IllegalArgumentException(
+                    "An active key must have an activation time."
+            );
+        }
+
+        this.activated_at = activated_at;
+        this.expired_at = expired_at;
+        this.retire_at = retire_at;
+    }
+
+    public String getEncrypted_private_key() {
+        return encrypted_private_key;
+    }
+
+    public void setEncrypted_private_key(String encrypted_private_key) {
+        if (encrypted_private_key == null || encrypted_private_key.isBlank()) {
+            throw new IllegalArgumentException(
+                    "Encrypted private key must not be blank."
+            );
+        }
+
+        this.encrypted_private_key = encrypted_private_key;
+    }
+
+    public String getWrapped_dek() {
+        return wrapped_dek;
+    }
+
+    public void setWrapped_dek(String wrapped_dek) {
+        if (wrapped_dek == null || wrapped_dek.isBlank()) {
+            throw new IllegalArgumentException(
+                    "Wrapped DEK must not be blank."
+            );
+        }
+
+        this.wrapped_dek = wrapped_dek;
+    }
+
+    public void setexpiredat(Instant expired_at) {
+        if (this.status == Keystatus.RETIRED){
+            throw new keystatusException("A retired key cannot be expired.");
+        }
+
+        this.expired_at = Objects.requireNonNull(
+                expired_at,
+                "Expiration time must not be null."
+        );
+
+        this.updated_at = Instant.now();
+    }
+
+    public void activatekey(Keystatus status) {
+        if (this.status == Keystatus.ACTIVE){
+            throw new keystatusException("Key is already active.");
+        }
+
+        if (status != Keystatus.ACTIVE){
+            throw new keystatusException(
+                    "A signing key can only be activated with ACTIVE status."
+            );
+        }
+
+        this.status = Keystatus.ACTIVE;
+        this.activated_at = Instant.now();
+        this.updated_at = this.activated_at;
+    }
+
+    public void retirekey() {
+        if (this.status == Keystatus.RETIRED){
+            throw new keystatusException("Key is already retired.");
+        }
+
+        if (this.status != Keystatus.ACTIVE
+                && this.status != Keystatus.RETIRED ){
+            throw new keystatusException(
+                    "Only an active or retiring key can be retired."
+            );
+        }
+
+        this.status = Keystatus.RETIRED;
+        this.retire_at = Instant.now();
+        this.updated_at = this.retire_at;
+    }
+
+    public void setAlgoritham(Algoritham algo) {
+        this.algoritham = Objects.requireNonNull(
+                algo,
+                "Algorithm must not be null."
+        );
+    }
+
+    public Long getKey_id() {
+        return key_id;
+    }
+
+    public Keystatus getstatus() {
+        return status;
+    }
+
+    public String getKid() {
+        return kid == null ? null : kid.getValue();
+    }
+
+    public String getPublickey() {
+        return publickey == null ? null : publickey.getvalue();
+    }
+
+    public Instant getCreated_at() {
+        return created_at;
+    }
+
+    public Instant getUpdated_at() {
+        return updated_at;
+    }
+
+    public Instant getExpired_at() {
+        return expired_at;
+    }
+
+    public Instant getActivated_at() {
+        return activated_at;
+    }
+
+    public Instant getRetire_at() {
+        return retire_at;
+    }
+
+    public Algoritham getalgoritham() {
+        return algoritham;
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Keys\domain\model\TokenHash.java
+==================================================
+package com.example.IAM_SERVER.Keys.domain.model;
+
+import java.util.Objects;
+import java.util.regex.Pattern;
+
+public record TokenHash(String value) {
+
+    private static final Pattern SHA256_HEX_PATTERN =
+            Pattern.compile("^[0-9a-f]{64}$");
+
+    public TokenHash {
+        Objects.requireNonNull(value, "Token hash cannot be null");
+
+        if (!SHA256_HEX_PATTERN.matcher(value).matches()) {
+            throw new IllegalArgumentException(
+                    "Token hash must be a 64-character lowercase SHA-256 hex string"
+            );
+        }
+    }
+}
+
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Keys\domain\ports\in\RefreshTokenRotationWorkerPort.java
+==================================================
+package com.example.IAM_SERVER.Keys.domain.ports.in;
+
+import com.example.IAM_SERVER.Keys.domain.model.RefreshToken;
+
+public interface RefreshTokenRotationWorkerPort {
+
+    String rotate(RefreshToken existingToken);
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Keys\domain\ports\in\RevokeRefreshTokenFamilyPort.java
+==================================================
+package com.example.IAM_SERVER.Keys.domain.ports.in;
+
+
+public interface RevokeRefreshTokenFamilyPort {
+
+    void revokeFamily(String rawRefreshToken);
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Keys\domain\ports\out\DekKeyEncryptor.java
+==================================================
+package com.example.IAM_SERVER.Keys.domain.ports.out;
+
+import javax.crypto.SecretKey;
+import java.security.PrivateKey;
+
+public interface DekKeyEncryptor {
+
+
+
+
+        String encrypt(SecretKey dek, PrivateKey privateKey);
+
+        PrivateKey decrypt(SecretKey dek, String encryptedPayload);
+    }
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Keys\domain\ports\out\GenerateDekKey.java
+==================================================
+package com.example.IAM_SERVER.Keys.domain.ports.out;
+
+import javax.crypto.SecretKey;
+
+public interface GenerateDekKey {
+    SecretKey generate();
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Keys\domain\ports\out\GetJwtKeys.java
+==================================================
+package com.example.IAM_SERVER.Keys.domain.ports.out;
+
+import com.example.IAM_SERVER.Keys.domain.model.ActiveKey;
+
+public interface GetJwtKeys {
+
+    ActiveKey getJwtkeys();
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Keys\domain\ports\out\GetMasterEncryptionKey.java
+==================================================
+package com.example.IAM_SERVER.Keys.domain.ports.out;
+
+import java.security.KeyStore;
+
+public interface  GetMasterEncryptionKey <T>{
+
+    T getkey(KeyStore k , String  alias , char[] password) ;
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Keys\domain\ports\out\JwtSigner.java
+==================================================
+package com.example.IAM_SERVER.Keys.domain.ports.out;
+
+public interface JwtSigner<T> {
+
+    String sign(T token);
+
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Keys\domain\ports\out\Keystorerecord.java
+==================================================
+package com.example.IAM_SERVER.Keys.domain.ports.out;
+
+import java.security.KeyStore;
+
+public record Keystorerecord(
+        KeyStore store ,
+        String password
+        ){};
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Keys\domain\ports\out\LoadJwtKeys.java
+==================================================
+package com.example.IAM_SERVER.Keys.domain.ports.out;
+
+import com.example.IAM_SERVER.Keys.domain.model.ActiveKey;
+
+public interface LoadJwtKeys {
+    ActiveKey loadkey();
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Keys\domain\ports\out\LoadKeyStore.java
+==================================================
+package com.example.IAM_SERVER.Keys.domain.ports.out;
+
+import java.nio.file.Path;
+import java.security.KeyStore;
+
+public interface LoadKeyStore {
+    KeyStore loadkeyStore(Path path , char[] c );
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Keys\domain\ports\out\MasterEncryptionKeyManager.java
+==================================================
+package com.example.IAM_SERVER.Keys.domain.ports.out;
+
+import javax.crypto.SecretKey;
+
+public interface MasterEncryptionKeyManager {
+
+    String encrypt(SecretKey key );
+
+    SecretKey  decrypt(String encryptedPayload);
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Keys\domain\ports\out\NimbusJwtVerifier.java
+==================================================
+package com.example.IAM_SERVER.Keys.domain.ports.out;
+
+public interface NimbusJwtVerifier<T> {
+
+    void verify(T token);
+
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Keys\domain\ports\out\PlatformAdminJwtService.java
+==================================================
+package com.example.IAM_SERVER.Keys.domain.ports.out;
+
+import com.example.IAM_SERVER.Keys.Dtos.AccessTokenResultDto;
+
+import com.example.IAM_SERVER.platformAdmin.Dtos.PlatformAdminData;
+
+import java.util.UUID;
+
+public interface PlatformAdminJwtService {
+
+    AccessTokenResultDto generateToken(UUID subjectId);
+
+    PlatformAdminData validateToken(String token);
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Keys\domain\ports\out\RefreshTokenGeneratorPort.java
+==================================================
+package com.example.IAM_SERVER.Keys.domain.ports.out;
+
+public interface RefreshTokenGeneratorPort {
+
+    /**
+     * Generates a cryptographically secure refresh token.
+     *
+     * will return  Base64URL-encoded random token without padding.
+     */
+    String generateRefreshToken();
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Keys\domain\ports\out\RefreshTokenHasherPort.java
+==================================================
+package com.example.IAM_SERVER.Keys.domain.ports.out;
+
+import com.example.IAM_SERVER.Keys.domain.model.TokenHash;
+
+public interface RefreshTokenHasherPort {
+
+    TokenHash hash(String rawToken);
+
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Keys\domain\ports\out\RefreshTokenRotationPort.java
+==================================================
+package com.example.IAM_SERVER.Keys.domain.ports.out;
+
+import com.example.IAM_SERVER.Keys.Dtos.RefreshAuthenticationResult;
+import com.example.IAM_SERVER.platformAdmin.Dtos.PlatformAdminAuthenticationResult;
+
+public interface RefreshTokenRotationPort {
+    public RefreshAuthenticationResult rotateRefreshToken(String rawRefreshToken);
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Keys\domain\ports\out\RefreshTokenRotationWorkerPort.java
+==================================================
+package com.example.IAM_SERVER.Keys.domain.ports.out;
+
+
+import com.example.IAM_SERVER.Keys.Dtos.RefreshAuthenticationResult;
+import com.example.IAM_SERVER.Keys.Dtos.RefreshTokenResultDto;
+import com.example.IAM_SERVER.Keys.domain.model.RefreshToken;
+
+public interface RefreshTokenRotationWorkerPort {
+
+ RefreshTokenResultDto rotate(RefreshToken existingToken);
+
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Keys\domain\ports\out\RefreshTokenValidatorPort.java
+==================================================
+
+package com.example.IAM_SERVER.Keys.domain.ports.out;
+
+import com.example.IAM_SERVER.Keys.domain.model.RefreshToken;
+
+public interface RefreshTokenValidatorPort {
+
+    RefreshToken validateRefreshToken(String rawToken);
+
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Keys\domain\ports\out\SaveJwtKey.java
+==================================================
+package com.example.IAM_SERVER.Keys.domain.ports.out;
+
+import com.example.IAM_SERVER.Keys.domain.model.ActiveKey;
+
+public interface SaveJwtKey {
+
+    ActiveKey saveJwtKey();
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Keys\domain\ports\out\concretInterfaces\DEKEncryption.java
+==================================================
+package com.example.IAM_SERVER.Keys.domain.ports.out.concretInterfaces;
+
+public interface DEKEncryption {
+
+    // Generate a new DEK.
+    DEKEncryption generate();
+
+    // Reconstruct a DEK from existing key material.
+    DEKEncryption reconstruct(byte[] keyMaterial);
+
+    // Return the DEK's raw key material.
+    byte[] getKeyMaterial();
+
+    // Encrypt plaintext using this DEK.
+    String encrypt(byte[] plaintext);
+
+    // Decrypt an encrypted payload using this DEK.
+    byte[] decrypt(String encryptedPayload);
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Keys\domain\ports\out\concretInterfaces\DEKProvider.java
+==================================================
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Keys\domain\ports\out\concretInterfaces\GenerateKeyStore.java
+==================================================
+package com.example.IAM_SERVER.Keys.domain.ports.out.concretInterfaces;
+
+import com.example.IAM_SERVER.Keys.domain.ports.out.GenericInterfaces.GenerateKeyInterface;
+import com.example.IAM_SERVER.Keys.domain.ports.out.Keystorerecord;
+
+import javax.swing.*;
+import java.security.KeyStore;
+
+public interface GenerateKeyStore extends GenerateKeyInterface<Keystorerecord, Void> {
+
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Keys\domain\ports\out\concretInterfaces\SaveKeyStore.java
+==================================================
+package com.example.IAM_SERVER.Keys.domain.ports.out.concretInterfaces;
+
+import java.security.KeyStore;
+
+public interface SaveKeyStore<T,R,S> {
+    T save(R r , S s);
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Keys\domain\ports\out\concretInterfaces\SaveSigningKey.java
+==================================================
+package com.example.IAM_SERVER.Keys.domain.ports.out.concretInterfaces;
+
+
+import javax.net.ssl.KeyManager;
+
+public interface SaveSigningKey {
+
+    KeyManager saveNewActiveKey();
+
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Keys\domain\ports\out\concretInterfaces\GenerateKeys\GenerateJwtKeys.java
+==================================================
+package com.example.IAM_SERVER.Keys.domain.ports.out.concretInterfaces.GenerateKeys;
+
+import com.example.IAM_SERVER.Keys.domain.ports.out.GenericInterfaces.GenerateKeyInterface;
+import jakarta.validation.constraints.Null;
+
+import java.security.KeyPair;
+
+public interface GenerateJwtKeys   {
+    KeyPair generatekey();
+    
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Keys\domain\ports\out\concretInterfaces\LoadKeys\EncryptionKeyLoader.java
+==================================================
+package com.example.IAM_SERVER.Keys.domain.ports.out.concretInterfaces.LoadKeys;
+
+import com.example.IAM_SERVER.Keys.domain.model.EncryptionKey;
+import com.example.IAM_SERVER.Keys.domain.ports.out.GenericInterfaces.LoadKeyInterface;
+
+public interface EncryptionKeyLoader  extends LoadKeyInterface<EncryptionKey> {
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Keys\domain\ports\out\concretInterfaces\LoadKeys\LoadprivatekeyLoader.java
+==================================================
+package com.example.IAM_SERVER.Keys.domain.ports.out.concretInterfaces.LoadKeys;
+
+import com.example.IAM_SERVER.Keys.domain.ports.out.GenericInterfaces.LoadKeyInterface;
+
+import java.security.PrivateKey;
+
+public interface LoadprivatekeyLoader  extends LoadKeyInterface<PrivateKey> {
+
+
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Keys\domain\ports\out\concretInterfaces\LoadKeys\PublickeydataLoader.java
+==================================================
+package com.example.IAM_SERVER.Keys.domain.ports.out.concretInterfaces.LoadKeys;
+
+import com.example.IAM_SERVER.Keys.domain.model.SigningKeys;
+import com.example.IAM_SERVER.Keys.domain.ports.out.GenericInterfaces.LoadKeyInterface;
+
+public interface PublickeydataLoader extends LoadKeyInterface<SigningKeys> {
+
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Keys\domain\ports\out\concretInterfaces\LoadKeyStore\LoadKeyStore.java
+==================================================
+package com.example.IAM_SERVER.Keys.domain.ports.out.concretInterfaces.LoadKeyStore;
+
+public interface LoadKeyStore<T, R> {
+    public T  loadStore(R  r);
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Keys\domain\ports\out\database\KeyRepository.java
+==================================================
+package com.example.IAM_SERVER.Keys.domain.ports.out.database;
+
+import com.example.IAM_SERVER.Keys.domain.model.SigningKeys;
+
+import java.util.Optional;
+
+public interface KeyRepository {
+
+    void save(SigningKeys singkeyobject);
+    boolean existsAnyKey();
+    Optional<SigningKeys> findActiveSigningKey();
+    Optional<String> findPublicKeyByKid(String kid);
+}
+
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Keys\domain\ports\out\database\RefreshTokenRepositoryPort.java
+==================================================
+package com.example.IAM_SERVER.Keys.domain.ports.out.database;
+
+
+import com.example.IAM_SERVER.Keys.domain.model.RefreshToken;
+import com.example.IAM_SERVER.Keys.domain.model.TokenHash;
+
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+
+public interface RefreshTokenRepositoryPort {
+
+    // Create or persist a refresh-token aggregate.
+    RefreshToken save(
+            RefreshToken refreshToken
+    );
+
+    // Find a refresh token using the hash of its raw secret.
+    Optional<RefreshToken> findByTokenHash(
+            TokenHash tokenHash
+    );
+
+    // Retrieve all refresh tokens belonging to a particular session family.
+    List<RefreshToken> findAllByFamilyId(
+            UUID familyId
+    );
+
+    // Revoke every refresh token belonging to an admin.
+    void revokeAllByPlatformAdminId(
+            UUID platformAdminId
+    );
+
+    // Revoke every refresh token belonging to a session family.
+    void revokeAllByFamilyId(
+            UUID familyId
+    );
+    Optional<RefreshToken> findUsableByTokenHashForUpdate(
+            TokenHash tokenHash
+    );
+
+    int markAsReplaced(
+            UUID refreshTokenId,
+            UUID replacementTokenId,
+            UUID platformAdminId,
+            UUID familyId
+    );
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Keys\domain\ports\out\GenericInterfaces\GenerateKeyInterface.java
+==================================================
+package com.example.IAM_SERVER.Keys.domain.ports.out.GenericInterfaces;
+
+public interface GenerateKeyInterface<T , R> {
+
+    T generate(R r );
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Keys\domain\ports\out\GenericInterfaces\LoadKeyInterface.java
+==================================================
+package com.example.IAM_SERVER.Keys.domain.ports.out.GenericInterfaces;
+
+public interface LoadKeyInterface <T> {
+    T loadKey(T t  );
+
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Keys\domain\ports\out\GenericInterfaces\ReadPassword.java
+==================================================
+package com.example.IAM_SERVER.Keys.domain.ports.out.GenericInterfaces;
+
+public interface ReadPassword<T,R> {
+    T readPassword(R r);
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Keys\domain\ports\out\Keystore\GetKeystore.java
+==================================================
+package com.example.IAM_SERVER.Keys.domain.ports.out.Keystore;
+
+import java.security.KeyStore;
+
+public interface GetKeystore{
+    KeyStore getstore();
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Keys\Dtos\AccessTokenResultDto.java
+==================================================
+package com.example.IAM_SERVER.Keys.Dtos;
+
+
+import java.time.Instant;
+
+public record AccessTokenResultDto(
+        String token,
+        Instant expiresAt
+) {
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Keys\Dtos\RefreshAuthenticationResult.java
+==================================================
+package com.example.IAM_SERVER.Keys.Dtos;
+
+
+
+public record RefreshAuthenticationResult(
+         AccessTokenResultDto accessToken,
+        RefreshTokenResultDto refreshToken
+) {}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Keys\Dtos\RefreshTokenResultDto.java
+==================================================
+package com.example.IAM_SERVER.Keys.Dtos;
+
+
+import java.time.Instant;
+
+public record RefreshTokenResultDto(
+        String token,
+        Instant expiresAt
+) {
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\Keys\Utility\RsaPublicKeyConverterUtility.java
+==================================================
+package com.example.IAM_SERVER.Keys.Utility;
+
+import java.security.KeyFactory;
+import java.security.PublicKey;
+import java.security.interfaces.RSAPublicKey;
+import java.security.spec.X509EncodedKeySpec;
+import java.util.Base64;
+
+public final class RsaPublicKeyConverterUtility {
+
+    private RsaPublicKeyConverterUtility() {
+
+    }
+
+    //converting publickey to string to save that in database
+
+
+    public static String toString(PublicKey publicKey) {
+
+        if (publicKey == null) {
+            throw new IllegalArgumentException(
+                    "Public key cannot be null"
+            );
+        }
+
+        if (!(publicKey instanceof RSAPublicKey)) {
+            throw new IllegalArgumentException(
+                    "Provided public key is not an RSA public key"
+            );
+        }
+
+        return Base64.getEncoder()
+                .encodeToString(publicKey.getEncoded());
+    }
+
+ // converting the publickey coming from the database as a base64 encoded string back to java publickey object
+
+    public static RSAPublicKey fromString(String publicKeyValue) {
+
+        if (publicKeyValue == null || publicKeyValue.isBlank()) {
+            throw new IllegalArgumentException(
+                    "Public key value cannot be null or blank"
+            );
+        }
+
+        try {
+            byte[] publicKeyBytes = Base64.getDecoder()
+                    .decode(publicKeyValue);
+
+            X509EncodedKeySpec keySpec =
+                    new X509EncodedKeySpec(publicKeyBytes);
+
+            KeyFactory keyFactory =
+                    KeyFactory.getInstance("RSA");
+
+            PublicKey publicKey =
+                    keyFactory.generatePublic(keySpec);
+
+            if (!(publicKey instanceof RSAPublicKey rsaPublicKey)) {
+                throw new IllegalArgumentException(
+                        "Decoded key is not an RSA public key"
+                );
+            }
+
+            return rsaPublicKey;
+
+        } catch (IllegalArgumentException exception) {
+            throw new IllegalArgumentException(
+                    "Invalid Base64-encoded RSA public key",
+                    exception
+            );
+
+        } catch (java.security.GeneralSecurityException exception) {
+            throw new IllegalStateException(
+                    "Unable to reconstruct RSA public key",
+                    exception
+            );
+        }
+    }
+}

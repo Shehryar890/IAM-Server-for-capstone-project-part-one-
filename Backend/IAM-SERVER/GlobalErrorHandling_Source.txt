@@ -1,0 +1,1121 @@
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\GlobalErrorHandling\GlobalExceptionHandler.java
+==================================================
+package com.example.IAM_SERVER.GlobalErrorHandling;
+
+import com.example.IAM_SERVER.GlobalErrorHandling.ErrorResponseFormat.ApiErrorResponse;
+import com.example.IAM_SERVER.GlobalErrorHandling.ErrorResponseFormat.ApiErrorResponseBuilder;
+import com.example.IAM_SERVER.GlobalErrorHandling.ErrorResponseFormat.FieldErrorResponse;
+
+import com.example.IAM_SERVER.GlobalErrorHandling.GlobalExceptions.*;
+
+import jakarta.servlet.http.HttpServletRequest;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.slf4j.MDC;
+
+import org.springframework.core.annotation.Order;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.server.ResponseStatusException;
+
+import java.net.URI;
+import java.util.List;
+
+
+@RestControllerAdvice
+@Order(2)
+public class GlobalExceptionHandler {
+
+    private static final Logger log =
+            LoggerFactory.getLogger(GlobalExceptionHandler.class);
+
+    private static final String REQUEST_ID = "requestId";
+
+    private static final URI PROBLEM_TYPE = URI.create("about:blank");
+
+
+    // =========================================================
+    // 1. CUSTOM APPLICATION EXCEPTION HANDLERS
+    // =========================================================
+
+
+    // HTTP 400 - Bad Request
+    @ExceptionHandler(BadRequestException.class)
+    public ResponseEntity<ApiErrorResponse> handleBadRequest(
+            BadRequestException exception,
+            HttpServletRequest request
+    ) {
+
+        return buildErrorResponse(
+                exception,
+                HttpStatus.BAD_REQUEST,
+                request
+        );
+    }
+
+
+    // HTTP 401 - Unauthorized
+    @ExceptionHandler(UnauthorizedException.class)
+    public ResponseEntity<ApiErrorResponse> handleUnauthorized(
+            UnauthorizedException exception,
+            HttpServletRequest request
+    ) {
+
+        return buildErrorResponse(
+                exception,
+                HttpStatus.UNAUTHORIZED,
+                request
+        );
+    }
+
+
+    // HTTP 403 - Forbidden
+    @ExceptionHandler(ForbiddenException.class)
+    public ResponseEntity<ApiErrorResponse> handleForbidden(
+            ForbiddenException exception,
+            HttpServletRequest request
+    ) {
+
+        return buildErrorResponse(
+                exception,
+                HttpStatus.FORBIDDEN,
+                request
+        );
+    }
+
+
+    // HTTP 404 - Not Found
+    @ExceptionHandler(NotFoundException.class)
+    public ResponseEntity<ApiErrorResponse> handleNotFound(
+            NotFoundException exception,
+            HttpServletRequest request
+    ) {
+
+        return buildErrorResponse(
+                exception,
+                HttpStatus.NOT_FOUND,
+                request
+        );
+    }
+
+
+    // HTTP 405 - Method Not Allowed
+    @ExceptionHandler(MethodNotAllowedException.class)
+    public ResponseEntity<ApiErrorResponse> handleMethodNotAllowed(
+            MethodNotAllowedException exception,
+            HttpServletRequest request
+    ) {
+
+        return buildErrorResponse(
+                exception,
+                HttpStatus.METHOD_NOT_ALLOWED,
+                request
+        );
+    }
+
+
+    // HTTP 409 - Conflict
+    @ExceptionHandler(ConflictException.class)
+    public ResponseEntity<ApiErrorResponse> handleConflict(
+            ConflictException exception,
+            HttpServletRequest request
+    ) {
+
+        return buildErrorResponse(
+                exception,
+                HttpStatus.CONFLICT,
+                request
+        );
+    }
+
+
+    // HTTP 410 - Gone
+    @ExceptionHandler(GoneException.class)
+    public ResponseEntity<ApiErrorResponse> handleGone(
+            GoneException exception,
+            HttpServletRequest request
+    ) {
+
+        return buildErrorResponse(
+                exception,
+                HttpStatus.GONE,
+                request
+        );
+    }
+
+
+    // HTTP 415 - Unsupported Media Type
+    @ExceptionHandler(UnsupportedMediaTypeException.class)
+    public ResponseEntity<ApiErrorResponse> handleUnsupportedMediaType(
+            UnsupportedMediaTypeException exception,
+            HttpServletRequest request
+    ) {
+
+        return buildErrorResponse(
+                exception,
+                HttpStatus.UNSUPPORTED_MEDIA_TYPE,
+                request
+        );
+    }
+
+
+    // HTTP 422 - Unprocessable Entity
+    @ExceptionHandler(UnprocessableEntityException.class)
+    public ResponseEntity<ApiErrorResponse> handleUnprocessableEntity(
+            UnprocessableEntityException exception,
+            HttpServletRequest request
+    ) {
+
+        return buildErrorResponse(
+                exception,
+                HttpStatus.UNPROCESSABLE_ENTITY,
+                request
+        );
+    }
+
+
+    // HTTP 429 - Too Many Requests
+    @ExceptionHandler(TooManyRequestsException.class)
+    public ResponseEntity<ApiErrorResponse> handleTooManyRequests(
+            TooManyRequestsException exception,
+            HttpServletRequest request
+    ) {
+
+        return buildErrorResponse(
+                exception,
+                HttpStatus.TOO_MANY_REQUESTS,
+                request
+        );
+    }
+
+
+    // HTTP 500 - Internal Server Error
+    @ExceptionHandler(InternalServerException.class)
+    public ResponseEntity<ApiErrorResponse> handleInternalServerError(
+            InternalServerException exception,
+            HttpServletRequest request
+    ) {
+
+        return buildErrorResponse(
+                exception,
+                HttpStatus.INTERNAL_SERVER_ERROR,
+                request
+        );
+    }
+
+
+    // HTTP 502 - Bad Gateway
+    @ExceptionHandler(BadGatewayException.class)
+    public ResponseEntity<ApiErrorResponse> handleBadGateway(
+            BadGatewayException exception,
+            HttpServletRequest request
+    ) {
+
+        return buildErrorResponse(
+                exception,
+                HttpStatus.BAD_GATEWAY,
+                request
+        );
+    }
+
+
+    // HTTP 503 - Service Unavailable
+    @ExceptionHandler(ServiceUnavailableException.class)
+    public ResponseEntity<ApiErrorResponse> handleServiceUnavailable(
+            ServiceUnavailableException exception,
+            HttpServletRequest request
+    ) {
+
+        return buildErrorResponse(
+                exception,
+                HttpStatus.SERVICE_UNAVAILABLE,
+                request
+        );
+    }
+
+
+    // =========================================================
+    // 2. SPRING FRAMEWORK EXCEPTION HANDLERS
+    // =========================================================
+
+
+    // Handles @Valid request DTO validation failures.
+    @ExceptionHandler(MethodArgumentNotValidException.class)
+    public ResponseEntity<ApiErrorResponse> handleValidationException(
+            MethodArgumentNotValidException exception,
+            HttpServletRequest request
+    ) {
+
+        String requestId = MDC.get(REQUEST_ID);
+
+        List<FieldErrorResponse> errors =
+                exception.getBindingResult()
+                        .getFieldErrors()
+                        .stream()
+                        .map(error -> new FieldErrorResponse(
+                                error.getField(),
+                                error.getCode(),
+                                error.getDefaultMessage()
+                        ))
+                        .toList();
+
+        log.warn(
+                "Request validation failed. requestId={}, method={}, path={}, errorCount={}",
+                requestId,
+                request.getMethod(),
+                request.getRequestURI(),
+                errors.size()
+        );
+
+        ApiErrorResponse response = ApiErrorResponseBuilder.builder()
+                .type(PROBLEM_TYPE)
+                .title(HttpStatus.BAD_REQUEST.getReasonPhrase())
+                .status(HttpStatus.BAD_REQUEST.value())
+                .detail("One or more request fields are invalid.")
+                .instance(URI.create(request.getRequestURI()))
+                .code("VALIDATION_FAILED")
+                .traceId(requestId)
+                .errors(errors)
+                .build();
+
+        return ResponseEntity
+                .status(HttpStatus.BAD_REQUEST)
+                .body(response);
+    }
+
+
+    // Handles malformed JSON and unreadable request bodies.
+    @ExceptionHandler(HttpMessageNotReadableException.class)
+    public ResponseEntity<ApiErrorResponse> handleUnreadableRequest(
+            HttpMessageNotReadableException exception,
+            HttpServletRequest request
+    ) {
+
+        String requestId = MDC.get(REQUEST_ID);
+
+        log.warn(
+                "Request body could not be read. requestId={}, method={}, path={}",
+                requestId,
+                request.getMethod(),
+                request.getRequestURI()
+        );
+
+        ApiErrorResponse response = ApiErrorResponseBuilder.builder()
+                .type(PROBLEM_TYPE)
+                .title(HttpStatus.BAD_REQUEST.getReasonPhrase())
+                .status(HttpStatus.BAD_REQUEST.value())
+                .detail("The request body is missing or malformed.")
+                .instance(URI.create(request.getRequestURI()))
+                .code("INVALID_REQUEST_BODY")
+                .traceId(requestId)
+                .build();
+
+        return ResponseEntity
+                .status(HttpStatus.BAD_REQUEST)
+                .body(response);
+    }
+
+
+    // Handles ResponseStatusException.
+    @ExceptionHandler(ResponseStatusException.class)
+    public ResponseEntity<ApiErrorResponse> handleResponseStatusException(
+            ResponseStatusException exception,
+            HttpServletRequest request
+    ) {
+
+        int statusCode = exception.getStatusCode().value();
+
+        // Problem responses must use an error status (400-599).
+        HttpStatus status = exception.getStatusCode().isError()
+                ? HttpStatus.valueOf(statusCode)
+                : HttpStatus.INTERNAL_SERVER_ERROR;
+
+        String requestId = MDC.get(REQUEST_ID);
+
+        log.warn(
+                "Request rejected with HTTP status. requestId={}, method={}, path={}, status={}",
+                requestId,
+                request.getMethod(),
+                request.getRequestURI(),
+                status.value()
+        );
+
+        ApiErrorResponse response = ApiErrorResponseBuilder.builder()
+                .type(PROBLEM_TYPE)
+                .title(status.getReasonPhrase())
+                .status(status.value())
+                .detail("The request could not be processed.")
+                .instance(URI.create(request.getRequestURI()))
+                .code("REQUEST_REJECTED")
+                .traceId(requestId)
+                .build();
+
+        return ResponseEntity
+                .status(status)
+                .body(response);
+    }
+
+
+    // =========================================================
+    // 3. FALLBACK HANDLER
+    // =========================================================
+
+
+    // Handles unexpected exceptions reaching Spring MVC.
+    @ExceptionHandler(Exception.class)
+    public ResponseEntity<ApiErrorResponse> handleUnexpectedException(
+            Exception exception,
+            HttpServletRequest request
+    ) {
+
+        String requestId = MDC.get(REQUEST_ID);
+
+        log.error(
+                "Unexpected request failure. requestId={}, method={}, path={}",
+                requestId,
+                request.getMethod(),
+                request.getRequestURI(),
+                exception
+        );
+
+        ApiErrorResponse response = ApiErrorResponseBuilder.builder()
+                .type(PROBLEM_TYPE)
+                .title(HttpStatus.INTERNAL_SERVER_ERROR.getReasonPhrase())
+                .status(HttpStatus.INTERNAL_SERVER_ERROR.value())
+                .detail("An unexpected error occurred.")
+                .instance(URI.create(request.getRequestURI()))
+                .code("INTERNAL_SERVER_ERROR")
+                .traceId(requestId)
+                .build();
+
+        return ResponseEntity
+                .status(HttpStatus.INTERNAL_SERVER_ERROR)
+                .body(response);
+    }
+
+
+    // =========================================================
+    // 4. COMMON HELPER METHOD
+    // =========================================================
+
+
+    private ResponseEntity<ApiErrorResponse> buildErrorResponse(
+            AppException exception,
+            HttpStatus status,
+            HttpServletRequest request
+    ) {
+
+        String requestId = MDC.get(REQUEST_ID);
+
+        String detail = exception.getMessage();
+
+        if (status.is5xxServerError()) {
+
+            detail = "An unexpected server error occurred.";
+
+            log.error(
+                    "Server-side application failure. requestId={}, method={}, path={}, errorCode={}",
+                    requestId,
+                    request.getMethod(),
+                    request.getRequestURI(),
+                    exception.getErrorCode(),
+                    exception
+            );
+
+        } else {
+
+            log.warn(
+                    "Application request rejected. requestId={}, method={}, path={}, status={}, errorCode={}",
+                    requestId,
+                    request.getMethod(),
+                    request.getRequestURI(),
+                    status.value(),
+                    exception.getErrorCode()
+            );
+        }
+
+        ApiErrorResponse response = ApiErrorResponseBuilder.builder()
+                .type(PROBLEM_TYPE)
+                .title(status.getReasonPhrase())
+                .status(status.value())
+                .detail(detail)
+                .instance(URI.create(request.getRequestURI()))
+                .code(exception.getErrorCode())
+                .traceId(requestId)
+                .build();
+
+        return ResponseEntity
+                .status(status)
+                .body(response);
+    }
+
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\GlobalErrorHandling\ErrorResponseFormat\ApiErrorResponse.java
+==================================================
+package com.example.IAM_SERVER.GlobalErrorHandling.ErrorResponseFormat;
+
+
+
+import com.fasterxml.jackson.annotation.JsonInclude;
+
+import java.net.URI;
+import java.util.List;
+
+@JsonInclude(JsonInclude.Include.NON_NULL)
+public record ApiErrorResponse(
+        URI type,
+        String title,
+        int status,
+        String detail,
+        URI instance,
+        String code,
+        String traceId,
+        List<FieldErrorResponse> errors
+) {
+    public ApiErrorResponse {
+        errors = errors == null
+                ? null
+                : List.copyOf(errors);
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\GlobalErrorHandling\ErrorResponseFormat\ApiErrorResponseBuilder.java
+==================================================
+package com.example.IAM_SERVER.GlobalErrorHandling.ErrorResponseFormat;
+
+import org.springframework.stereotype.Component;
+
+import java.net.URI;
+import java.util.List;
+import java.util.Objects;
+
+public final class ApiErrorResponseBuilder {
+
+    private URI type;
+    private String title;
+    private int status;
+    private String detail;
+    private URI instance;
+    private String code;
+    private String traceId;
+    private List<FieldErrorResponse> errors;
+
+    private ApiErrorResponseBuilder() {
+    }
+
+    public static ApiErrorResponseBuilder builder() {
+        return new ApiErrorResponseBuilder();
+    }
+
+    public ApiErrorResponseBuilder type(URI type) {
+        this.type = type;
+        return this;
+    }
+
+    public ApiErrorResponseBuilder title(String title) {
+        this.title = title;
+        return this;
+    }
+
+    public ApiErrorResponseBuilder status(int status) {
+        this.status = status;
+        return this;
+    }
+
+    public ApiErrorResponseBuilder detail(String detail) {
+        this.detail = detail;
+        return this;
+    }
+
+    public ApiErrorResponseBuilder instance(URI instance) {
+        this.instance = instance;
+        return this;
+    }
+
+    public ApiErrorResponseBuilder code(String code) {
+        this.code = code;
+        return this;
+    }
+
+    public ApiErrorResponseBuilder traceId(String traceId) {
+        this.traceId = traceId;
+        return this;
+    }
+
+    public ApiErrorResponseBuilder errors(List<FieldErrorResponse> errors) {
+        this.errors = errors == null ? null : List.copyOf(errors);
+        return this;
+    }
+
+    public ApiErrorResponse build() {
+
+        if (title == null || title.isBlank()) {
+            throw new IllegalStateException("Problem title is required.");
+        }
+
+        if (status < 400 || status > 599) {
+            throw new IllegalStateException("Invalid error response status.");
+        }
+
+        if (detail == null || detail.isBlank()) {
+            throw new IllegalStateException("Problem detail is required.");
+        }
+
+        if (code == null || code.isBlank()) {
+            throw new IllegalStateException("Error code is required.");
+        }
+
+        return new ApiErrorResponse(
+                type,
+                title,
+                status,
+                detail,
+                instance,
+                code,
+                traceId,
+                errors
+        );
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\GlobalErrorHandling\ErrorResponseFormat\ApiErrorResponseHelper.java
+==================================================
+package com.example.IAM_SERVER.GlobalErrorHandling.ErrorResponseFormat;
+
+import com.example.IAM_SERVER.GlobalErrorHandling.ErrorResponseFormat.ApiErrorResponse;
+import com.example.IAM_SERVER.GlobalErrorHandling.ErrorResponseFormat.ApiErrorResponseBuilder;
+import com.example.IAM_SERVER.GlobalErrorHandling.GlobalExceptions.AppException;
+
+import jakarta.servlet.http.HttpServletRequest;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.slf4j.MDC;
+
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.stereotype.Component;
+
+import java.net.URI;
+
+public final class ApiErrorResponseHelper {
+
+    private static final Logger log =
+            LoggerFactory.getLogger(ApiErrorResponseHelper.class);
+
+    private static final String REQUEST_ID = "requestId";
+
+    private static final URI PROBLEM_TYPE = URI.create("about:blank");
+
+    private ApiErrorResponseHelper() {
+        throw new UnsupportedOperationException(
+                "Utility class cannot be instantiated."
+        );
+    }
+
+    public static ResponseEntity<ApiErrorResponse> buildErrorResponse(
+            AppException exception,
+            HttpStatus status,
+            HttpServletRequest request
+    ) {
+
+        String requestId = MDC.get(REQUEST_ID);
+
+        boolean isServerError = status.is5xxServerError();
+
+        String detail = isServerError
+                ? "An unexpected server error occurred."
+                : exception.getMessage();
+
+        if (isServerError) {
+
+            log.error(
+                    "Server-side application failure. requestId={}, method={}, path={}, status={}, errorCode={}",
+                    requestId,
+                    request.getMethod(),
+                    request.getRequestURI(),
+                    status.value(),
+                    exception.getErrorCode(),
+                    exception
+            );
+
+        } else {
+
+            log.warn(
+                    "Application request rejected. requestId={}, method={}, path={}, status={}, errorCode={}",
+                    requestId,
+                    request.getMethod(),
+                    request.getRequestURI(),
+                    status.value(),
+                    exception.getErrorCode()
+            );
+        }
+
+        ApiErrorResponse response = ApiErrorResponseBuilder.builder()
+                .type(PROBLEM_TYPE)
+                .title(status.getReasonPhrase())
+                .status(status.value())
+                .detail(detail)
+                .instance(URI.create(request.getRequestURI()))
+                .code(exception.getErrorCode())
+                .traceId(requestId)
+                .errors(exception.getErrors())
+                .build();
+
+        return ResponseEntity
+                .status(status)
+                .body(response);
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\GlobalErrorHandling\ErrorResponseFormat\ErrorResponse.java
+==================================================
+package com.example.IAM_SERVER.GlobalErrorHandling.ErrorResponseFormat;
+
+import java.time.Instant;
+import java.util.List;
+
+public record ErrorResponse(
+
+        Instant timestamp,
+
+        int status,
+
+        String code,
+
+        String message,
+
+        String path,
+
+        String traceId,
+
+        List<FieldError> errors
+) {
+
+    public record FieldError(
+            String field,
+            String message
+    ) {}
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\GlobalErrorHandling\ErrorResponseFormat\FieldErrorResponse.java
+==================================================
+package com.example.IAM_SERVER.GlobalErrorHandling.ErrorResponseFormat;
+
+public record FieldErrorResponse(
+        String field,
+        String code,
+        String message
+) {
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\GlobalErrorHandling\GlobalExceptions\AppException.java
+==================================================
+package com.example.IAM_SERVER.GlobalErrorHandling.GlobalExceptions;
+
+import com.example.IAM_SERVER.GlobalErrorHandling.ErrorResponseFormat.FieldErrorResponse;
+import lombok.Getter;
+
+import java.util.List;
+
+@Getter
+public abstract class AppException extends RuntimeException {
+
+    private static final long serialVersionUID = 1L;
+
+    private final List<FieldErrorResponse> errors;
+    private final String errorCode;
+
+    protected AppException(String errorCode, String message) {
+        super(message);
+        this.errorCode = errorCode;
+        this.errors = null;
+    }
+
+    protected AppException(
+            String errorCode,
+            String message,
+            Throwable cause
+    ) {
+        super(message, cause);
+        this.errorCode = errorCode;
+        this.errors = null;
+    }
+
+    protected AppException(
+            String errorCode,
+            String message,
+            List<FieldErrorResponse> errors
+    ) {
+        super(message);
+        this.errorCode = errorCode;
+        this.errors = errors == null ? null : List.copyOf(errors);
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\GlobalErrorHandling\GlobalExceptions\BadGatewayException.java
+==================================================
+package com.example.IAM_SERVER.GlobalErrorHandling.GlobalExceptions;
+
+public abstract class BadGatewayException extends AppException {
+
+    private static final long serialVersionUID = 1L;
+
+    protected BadGatewayException(
+            String errorCode,
+            String message
+    ) {
+        super(errorCode, message);
+    }
+
+    protected BadGatewayException(
+            String errorCode,
+            String message,
+            Throwable cause
+    ) {
+        super(errorCode, message, cause);
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\GlobalErrorHandling\GlobalExceptions\BadRequestException.java
+==================================================
+package com.example.IAM_SERVER.GlobalErrorHandling.GlobalExceptions;
+
+import com.example.IAM_SERVER.GlobalErrorHandling.GlobalExceptions.AppException;
+
+public abstract class BadRequestException extends AppException {
+
+    private static final long serialVersionUID = 1L;
+
+    protected BadRequestException(
+            String errorCode,
+            String message
+    ) {
+        super(errorCode, message);
+    }
+
+    protected BadRequestException(
+            String errorCode,
+            String message,
+            Throwable cause
+    ) {
+        super(errorCode, message, cause);
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\GlobalErrorHandling\GlobalExceptions\ConflictException.java
+==================================================
+package com.example.IAM_SERVER.GlobalErrorHandling.GlobalExceptions;
+
+public abstract class ConflictException extends AppException {
+
+    private static final long serialVersionUID = 1L;
+
+    protected ConflictException(
+            String errorCode,
+            String message
+    ) {
+        super(errorCode, message);
+    }
+
+    protected ConflictException(
+            String errorCode,
+            String message,
+            Throwable cause
+    ) {
+        super(errorCode, message, cause);
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\GlobalErrorHandling\GlobalExceptions\ForbiddenException.java
+==================================================
+package com.example.IAM_SERVER.GlobalErrorHandling.GlobalExceptions;
+
+import com.example.IAM_SERVER.GlobalErrorHandling.GlobalExceptions.AppException;
+
+public abstract class ForbiddenException extends AppException {
+
+    private static final long serialVersionUID = 1L;
+
+    protected ForbiddenException(
+            String errorCode,
+            String message
+    ) {
+        super(errorCode, message);
+    }
+
+    protected ForbiddenException(
+            String errorCode,
+            String message,
+            Throwable cause
+    ) {
+        super(errorCode, message, cause);
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\GlobalErrorHandling\GlobalExceptions\GoneException.java
+==================================================
+package com.example.IAM_SERVER.GlobalErrorHandling.GlobalExceptions;
+
+import com.example.IAM_SERVER.GlobalErrorHandling.GlobalExceptions.AppException;
+
+public abstract class GoneException extends AppException {
+
+    private static final long serialVersionUID = 1L;
+
+    protected GoneException(
+            String errorCode,
+            String message
+    ) {
+        super(errorCode, message);
+    }
+
+    protected GoneException(
+            String errorCode,
+            String message,
+            Throwable cause
+    ) {
+        super(errorCode, message, cause);
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\GlobalErrorHandling\GlobalExceptions\InternalServerException.java
+==================================================
+package com.example.IAM_SERVER.GlobalErrorHandling.GlobalExceptions;
+
+public abstract class InternalServerException extends AppException {
+
+    private static final long serialVersionUID = 1L;
+
+    protected InternalServerException(
+            String errorCode,
+            String message
+    ) {
+        super(errorCode, message);
+    }
+
+    protected InternalServerException(
+            String errorCode,
+            String message,
+            Throwable cause
+    ) {
+        super(errorCode, message, cause);
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\GlobalErrorHandling\GlobalExceptions\MethodNotAllowedException.java
+==================================================
+package com.example.IAM_SERVER.GlobalErrorHandling.GlobalExceptions;
+
+public abstract class MethodNotAllowedException extends AppException {
+
+    private static final long serialVersionUID = 1L;
+
+    protected MethodNotAllowedException(
+            String errorCode,
+            String message
+    ) {
+        super(errorCode, message);
+    }
+
+    protected MethodNotAllowedException(
+            String errorCode,
+            String message,
+            Throwable cause
+    ) {
+        super(errorCode, message, cause);
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\GlobalErrorHandling\GlobalExceptions\NotFoundException.java
+==================================================
+package com.example.IAM_SERVER.GlobalErrorHandling.GlobalExceptions;
+
+public abstract class NotFoundException extends AppException {
+
+    private static final long serialVersionUID = 1L;
+
+    protected NotFoundException(
+            String errorCode,
+            String message
+    ) {
+        super(errorCode, message);
+    }
+
+    protected NotFoundException(
+            String errorCode,
+            String message,
+            Throwable cause
+    ) {
+        super(errorCode, message, cause);
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\GlobalErrorHandling\GlobalExceptions\ServiceUnavailableException.java
+==================================================
+package com.example.IAM_SERVER.GlobalErrorHandling.GlobalExceptions;
+
+public abstract class ServiceUnavailableException extends AppException {
+
+    private static final long serialVersionUID = 1L;
+
+    protected ServiceUnavailableException(
+            String errorCode,
+            String message
+    ) {
+        super(errorCode, message);
+    }
+
+    protected ServiceUnavailableException(
+            String errorCode,
+            String message,
+            Throwable cause
+    ) {
+        super(errorCode, message, cause);
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\GlobalErrorHandling\GlobalExceptions\TooManyRequestsException.java
+==================================================
+package com.example.IAM_SERVER.GlobalErrorHandling.GlobalExceptions;
+
+public abstract class TooManyRequestsException extends AppException {
+
+    private static final long serialVersionUID = 1L;
+
+    protected TooManyRequestsException(
+            String errorCode,
+            String message
+    ) {
+        super(errorCode, message);
+    }
+
+    protected TooManyRequestsException(
+            String errorCode,
+            String message,
+            Throwable cause
+    ) {
+        super(errorCode, message, cause);
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\GlobalErrorHandling\GlobalExceptions\UnauthorizedException.java
+==================================================
+package com.example.IAM_SERVER.GlobalErrorHandling.GlobalExceptions;
+
+public abstract class UnauthorizedException extends AppException {
+
+    private static final long serialVersionUID = 1L;
+
+    protected UnauthorizedException(
+            String errorCode,
+            String message
+    ) {
+        super(errorCode, message);
+    }
+
+    protected UnauthorizedException(
+            String errorCode,
+            String message,
+            Throwable cause
+    ) {
+        super(errorCode, message, cause);
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\GlobalErrorHandling\GlobalExceptions\UnprocessableEntityException.java
+==================================================
+package com.example.IAM_SERVER.GlobalErrorHandling.GlobalExceptions;
+
+import com.example.IAM_SERVER.GlobalErrorHandling.GlobalExceptions.AppException;
+
+public abstract class UnprocessableEntityException extends AppException {
+
+    private static final long serialVersionUID = 1L;
+
+    protected UnprocessableEntityException(
+            String errorCode,
+            String message
+    ) {
+        super(errorCode, message);
+    }
+
+    protected UnprocessableEntityException(
+            String errorCode,
+            String message,
+            Throwable cause
+    ) {
+        super(errorCode, message, cause);
+    }
+}
+
+
+==================================================
+FILE: E:\IAM-SERVER\Backend\IAM-SERVER\src\main\java\com\example\IAM_SERVER\GlobalErrorHandling\GlobalExceptions\UnsupportedMediaTypeException.java
+==================================================
+package com.example.IAM_SERVER.GlobalErrorHandling.GlobalExceptions;
+
+public abstract class UnsupportedMediaTypeException extends AppException {
+
+    private static final long serialVersionUID = 1L;
+
+    protected UnsupportedMediaTypeException(
+            String errorCode,
+            String message
+    ) {
+        super(errorCode, message);
+    }
+
+    protected UnsupportedMediaTypeException(
+            String errorCode,
+            String message,
+            Throwable cause
+    ) {
+        super(errorCode, message, cause);
+    }
+}
